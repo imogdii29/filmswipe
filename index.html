@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=28">
+<link rel="stylesheet" href="style.css?v=34">
 </head>
 <body>
 <div id="app">
@@ -40,7 +40,7 @@
 
     <!-- Für dich -->
     <section id="v-fuerdich" class="view">
-      <header class="top float"><div class="brand">Für <span>dich</span></div><button id="fywl" class="wlbtn" aria-label="Merkliste"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Merkliste<b></b></button></header>
+      <header class="top float"><div class="brand">Für <span>dich</span></div></header>
       <div class="rspin" aria-hidden="true"></div>
       <div id="fy" class="fy"></div>
     </section>
@@ -64,28 +64,26 @@
           <div id="mosaic" class="mosaic" aria-hidden="true"></div>
           <button id="setbtn" class="gear" aria-label="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
           <div class="hin">
+            <div class="avrow"><div id="subs" class="subside"></div>
             <label class="avatar" id="avwrap" title="Profilbild ändern">
               <img id="avimg" alt="">
               <span id="avinit"></span>
               <input id="avfile" type="file" accept="image/*" hidden>
               <i class="avedit"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></i>
-            </label>
+            </label><div></div></div>
             <input id="pname" class="pname" maxlength="30" placeholder="Dein Name">
             <div id="stats" class="stats"></div>
             <div class="hmeta">
-              <div class="hrow"><div id="subs" class="subs mini"></div><button id="subedit" class="hedit" aria-label="Abos bearbeiten"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button></div>
+              <div class="hlab">Lieblingsfilme</div>
+              <div class="hrow"><div id="favs" class="favs"></div></div>
+              <div class="hlab">Lieblingsgenres</div>
               <div class="hrow"><div id="genres" class="gchips"></div></div>
             </div>
           </div>
         </div>
 
         <div class="pbody">
-          <div id="ltabs" class="seg">
-            <button data-l="loved" class="on">Gefeiert</button>
-            <button data-l="seen">Gesehen</button>
-            <button data-l="disliked">💩 Nicht gefeiert</button>
-            <button data-l="notseen">Nicht gesehen</button>
-          </div>
+          <div id="ptabs" class="ptabs"><button data-t="list" class="on" aria-label="Liste"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>Liste</button><button data-t="likes" aria-label="Likes"><svg viewBox="0 0 24 24"><path d="M12 20.5s-7.6-4.6-9.4-9.4C1.4 7.9 3.5 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.5 0 5.6 3.4 4.4 6.6-1.8 4.8-9.4 9.4-9.4 9.4z"/></svg>Likes</button><i></i></div>
           <div id="list" class="grid"></div>
           <button id="lmore" class="lmore" aria-label="Ganze Liste öffnen"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
 
@@ -164,16 +162,16 @@
         <div><b class="c-no">← Links</b>Nicht gesehen</div>
         <div><b class="c-loved">↑ Hoch</b>Richtig gefeiert</div>
         <div><b style="color:#c58b4c">↓ Runter</b>Gesehen, aber nicht gefeiert 💩</div>
-        <div><b class="c-later">🔖 Oben rechts</b>Für später merken</div>
+        <div><b class="c-later">❤️ Oben rechts</b>Will ich sehen (Like)</div>
       </div>
       <input id="iname" class="pname" maxlength="30" placeholder="Wie heißt du?">
       <button id="istart" class="btn big">Los geht's</button>
     </div>
   </div>
 </div>
-<script src="config.js?v=28"></script>
-<script src="catalog.js?v=28"></script>
-<script src="data/pool.js?v=28" onerror="window.POOL_DATA=[]"></script>
-<script src="app.js?v=28"></script>
+<script src="config.js?v=34"></script>
+<script src="catalog.js?v=34"></script>
+<script src="data/pool.js?v=34" onerror="window.POOL_DATA=[]"></script>
+<script src="app.js?v=34"></script>
 </body>
 </html>

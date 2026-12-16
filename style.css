@@ -641,19 +641,210 @@ img{-webkit-user-drag:none;user-select:none}
 .fyc .in{will-change:auto}
 .fyc .bg{transform:translateZ(0)}
 
-/* ---- v28: Tab-Leiste wie bei Apple – Glas-Kreis um den aktiven Tab, lässt sich rüberziehen ---- */
+/* ---- v29: Tab-Leiste wie iOS „Liquid Glass“ – Glas-Kapsel mit Feder-Physik (Bewegung steuert app.js) ---- */
 #nav{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #nav a{-webkit-user-drag:none}
-#nav .npill{position:absolute;z-index:0;left:0;top:5px;height:calc(var(--navh) - 10px);width:0;border-radius:27px;pointer-events:none;
-  background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.07));
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.07),0 4px 14px rgba(0,0,0,.28);
-  opacity:0;transition:opacity .2s}
-#nav .npill.ready{opacity:1;transition:transform .5s cubic-bezier(.3,1.4,.45,1),width .35s cubic-bezier(.3,1.2,.45,1),background .25s,box-shadow .25s,opacity .2s}
-#nav .npill.drag{transition:transform .12s cubic-bezier(.2,.8,.3,1),width .2s,background .2s,box-shadow .2s;
-  background:linear-gradient(180deg,rgba(255,255,255,.24),rgba(255,255,255,.1));
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 0 0 1px rgba(255,255,255,.12),0 8px 24px rgba(0,0,0,.4)}
+#nav::before{transition:transform .45s cubic-bezier(.3,1.5,.5,1),background .3s}
+#nav.press::before{transform:scale(1.025);background:rgba(44,40,42,.66)}
+#nav .npill{position:absolute;z-index:0;left:0;top:5px;height:calc(var(--navh) - 10px);width:0;border-radius:999px;pointer-events:none;opacity:0;
+  transform-origin:50% 50%;will-change:transform,width;
+  background:linear-gradient(180deg,rgba(255,255,255,.15) 0%,rgba(255,255,255,.07) 55%,rgba(255,255,255,.1) 100%);
+  box-shadow:inset 0 1px .5px rgba(255,255,255,.28),inset 0 -1px .5px rgba(255,255,255,.08),inset 0 0 0 .5px rgba(255,255,255,.12),0 2px 10px rgba(0,0,0,.22);
+  transition:opacity .25s,background .3s,box-shadow .3s}
+#nav .npill.ready{opacity:1}
+/* Glanzpunkt oben wie bei Glas */
+#nav .npill b{position:absolute;inset:0;border-radius:inherit;background:radial-gradient(120% 70% at 30% 0%,rgba(255,255,255,.22),transparent 55%);opacity:.7;transition:opacity .3s}
+/* Lupe: angehoben, heller, verstärkt Farben dahinter */
+#nav .npill.lens{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.08) 60%,rgba(255,255,255,.14));
+  backdrop-filter:saturate(1.9) brightness(1.18);-webkit-backdrop-filter:saturate(1.9) brightness(1.18);
+  box-shadow:inset 0 1px 1px rgba(255,255,255,.45),inset 0 -1px 1px rgba(255,255,255,.12),inset 0 0 0 .5px rgba(255,255,255,.2),0 10px 28px rgba(0,0,0,.42),0 0 0 .5px rgba(255,255,255,.06)}
+#nav .npill.lens b{opacity:1}
+#nav a .ti{transition:transform .4s cubic-bezier(.3,1.6,.5,1)}
+#nav a span{transition:color .2s}
 #nav.dragging a.on{color:var(--mut)}
 #nav.dragging a.on .tf{fill:transparent}
 #nav.dragging a.on .ti path:not(.tf),#nav.dragging a.on .ti circle:not(.tf){stroke:currentColor}
 #nav a.hov{color:var(--loved)}
-#nav a.hov .ti{transform:scale(1.12)}
+#nav a.hov .ti{transform:scale(1.2)}
+#nav a.hov .tf{fill:currentColor;fill-opacity:.9}
+#nav a:active .ti{transform:scale(.9)}
+#nav.press a.hov .ti{transform:scale(1.2)}
+
+/* ---- v29: Profil – Lieblingsfilme & -genres ---- */
+.hlab{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);margin:4px 0 -2px}
+.favs{flex:1;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;min-height:30px;align-items:center}
+.favs::-webkit-scrollbar{display:none}
+.fav{flex:none;width:44px;aspect-ratio:2/3;border-radius:7px;overflow:hidden;background:var(--card2);padding:0}
+.fav img,.fav .ph{width:100%;height:100%;object-fit:cover;font-size:6px;padding:2px;border-radius:0;box-shadow:none}
+.fpick{outline:2px solid transparent;transition:outline-color .15s,transform .15s}
+.fpick.on{outline-color:var(--loved);transform:scale(.96)}
+.fck{position:absolute;top:5px;right:5px;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:700 12px/1 Inter,sans-serif;font-style:normal;background:#000a;border:1.5px solid #fff8}
+.fpick.on .fck{background:var(--loved);border-color:var(--loved)}
+#genpick .sub{min-height:38px;font-size:13.5px}
+
+/* ---- v30: schwebendes Auswahl-Fenster ---- */
+.flt{position:absolute;inset:0;z-index:40;background:rgba(5,4,5,.45);backdrop-filter:blur(0);-webkit-backdrop-filter:blur(0);opacity:0;transition:opacity .25s,backdrop-filter .3s,-webkit-backdrop-filter .3s}
+.flt.on{opacity:1;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.fbox{position:absolute;left:12px;right:12px;top:calc(var(--safe-t) + 54px);max-width:520px;margin:0 auto;max-height:min(72vh,640px);display:flex;flex-direction:column;
+  border-radius:28px;padding:16px 14px 10px;background:rgba(32,29,31,.86);backdrop-filter:blur(30px) saturate(1.6);-webkit-backdrop-filter:blur(30px) saturate(1.6);
+  border:1px solid rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 30px 80px rgba(0,0,0,.6);
+  transform:translateY(40px) scale(.9);opacity:0;transition:transform .5s cubic-bezier(.2,1.25,.4,1),opacity .2s}
+.flt.on .fbox{transform:none;opacity:1}
+.flt.out .fbox{transform:translateY(24px) scale(.94);opacity:0;transition:transform .25s ease-in,opacity .2s}
+.fhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.fhead h3{margin:0;font:700 20px Outfit,sans-serif}
+.fhead .dx{position:static;margin:0;width:32px;height:32px}
+.fsearch{height:42px;font-size:15px;margin-bottom:12px;background:rgba(255,255,255,.08)}
+.fsearch input{flex:1;background:none;border:0;outline:0;font-size:16px}
+.fbody{overflow-y:auto;min-height:120px;padding-bottom:6px;scrollbar-width:none;overscroll-behavior:contain}
+.fbody::-webkit-scrollbar{display:none}
+.fsec{font-size:12px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;margin:0 2px 8px}
+.fgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 9px}
+.ftile{display:flex;flex-direction:column;gap:4px;text-align:left;padding:0;animation:fpop .35s cubic-bezier(.2,1.3,.4,1) backwards}
+.ftile:nth-child(n+4){animation-delay:.04s}.ftile:nth-child(n+7){animation-delay:.08s}
+@keyframes fpop{from{opacity:0;transform:translateY(10px) scale(.94)}}
+.ftile .gi{width:100%}
+.ftile span{font-size:12.5px;font-weight:600;line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ftile small{font-size:11px;color:var(--mut);margin-top:-2px}
+.ftile:active .gi{transform:scale(.95)}
+.fchips{display:flex;flex-wrap:wrap;gap:8px}
+.fchip{min-height:38px;padding:0 15px;border-radius:99px;background:rgba(255,255,255,.08);font-size:14px;font-weight:500}
+.fchip:active{transform:scale(.94)}
+.plist{display:flex;flex-direction:column;gap:6px}
+.prow{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 14px;border-radius:14px;background:rgba(255,255,255,.06);font-size:15px;font-weight:500;text-align:left;width:100%}
+.prow i{width:14px;height:14px;border-radius:50%;flex:none}
+.prow.on{background:rgba(255,255,255,.16)}
+.prow.on::after{content:'✓';margin-left:auto}
+.prow.rm{justify-content:center;color:var(--loved);background:none;margin-top:6px}
+
+/* ---- v30: Profil – gestrichelte Plus-Rahmen ---- */
+.favs{gap:8px;padding:2px 0}
+.fav{position:relative;flex:none;width:50px;aspect-ratio:2/3;border-radius:8px;overflow:visible;background:none}
+.fav img,.fav .ph{width:100%;height:100%;object-fit:cover;border-radius:8px;font-size:6px;padding:2px;box-shadow:0 4px 12px #0007}
+.fx,.gx{display:grid;place-items:center;border-radius:50%;background:#000c;border:1px solid #fff4;color:#fff;padding:0}
+.fx{position:absolute;top:-6px;right:-6px;width:20px;height:20px;z-index:1}
+.fx svg,.gx svg{width:11px;height:11px;stroke-width:2.4}
+.fadd{flex:none;width:50px;aspect-ratio:2/3;border-radius:8px;border:1.5px dashed rgba(255,255,255,.35);display:grid;place-items:center;color:rgba(255,255,255,.7);background:rgba(255,255,255,.03);transition:background .2s,transform .15s}
+.fadd svg,.gadd svg,.sframe.add svg{width:18px;height:18px;stroke-width:2}
+.fadd:active,.gadd:active,.sframe:active{transform:scale(.92)}
+.gc .gx{width:16px;height:16px;margin:0 -4px 0 2px;background:#0006;border:0}
+.gadd{flex:none;display:flex;align-items:center;gap:4px;min-height:27px;padding:0 10px;border-radius:99px;border:1.5px dashed rgba(255,255,255,.35);color:rgba(255,255,255,.75);font-size:12px}
+.gadd svg{width:14px;height:14px}
+.avrow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;width:100%;gap:10px}
+.subside{justify-self:start;display:flex;flex-direction:column;align-items:flex-start;gap:5px;max-width:100%}
+.sframe{display:flex;align-items:center;gap:6px;height:25px;max-width:100%;padding:0 10px 0 8px;border-radius:99px;font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  background:rgba(15,13,14,.55);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.1);transition:transform .15s}
+.sframe i{width:9px;height:9px;border-radius:50%;flex:none}
+.sframe.add{border:1.5px dashed rgba(255,255,255,.35);background:rgba(0,0,0,.25);color:rgba(255,255,255,.75);padding:0 10px 0 6px}
+.sframe.add svg{width:13px;height:13px}
+
+/* ---- v30: Filter-Knopf in der Liste ---- */
+.lfilt{display:flex;align-items:center;gap:8px;margin-bottom:12px;min-height:40px}
+.fbtn2{position:relative;display:flex;align-items:center;gap:7px;height:38px;padding:0 15px 0 12px;border-radius:99px;background:var(--card);font-size:14px;font-weight:600;transition:background .25s,transform .15s}
+.fbtn2 svg{width:18px;height:18px;transition:transform .45s cubic-bezier(.3,1.6,.5,1)}
+.fbtn2 em{font-style:normal;font-size:15px;margin-left:-2px;animation:fpop .35s cubic-bezier(.2,1.4,.4,1)}
+.fbtn2:active{transform:scale(.94)}
+.lfilt.open .fbtn2{background:var(--ink);color:var(--bg)}
+.lfilt.open .fbtn2 svg{transform:rotate(180deg)}
+.lfilt.fon:not(.open) .fbtn2{background:#ff4b3e2e;color:#ffc2bd}
+.fopts{display:flex;gap:8px;pointer-events:none}
+.fopts button{display:flex;align-items:center;gap:4px;height:38px;padding:0 13px;border-radius:99px;background:var(--card);font-size:19px;
+  opacity:0;transform:translateX(-46px) scale(.3);transition:transform .5s cubic-bezier(.25,1.55,.45,1),opacity .2s,background .2s}
+.fopts button small{font-size:12px;color:var(--mut);font-weight:600}
+.fopts button:nth-child(2){transform:translateX(-92px) scale(.3)}
+.lfilt.open .fopts{pointer-events:auto}
+.lfilt.open .fopts button{opacity:1;transform:none}
+.lfilt.open .fopts button:nth-child(2){transition-delay:.06s}
+.fopts button.on{background:var(--ink)}
+.fopts button.on small{color:var(--bg)}
+.fcount{margin-left:auto;font-size:12px;color:var(--mut);transition:opacity .2s}
+.lfilt.open .fcount{opacity:0}
+
+/* ---- v31: kleiner runder Filter-Knopf ---- */
+.lfilt{gap:7px;margin-bottom:10px;min-height:34px}
+.fbtn2{height:34px;padding:0 12px 0 10px;gap:5px;font-size:13px;border-radius:99px;background:rgba(40,36,38,.6);backdrop-filter:blur(16px) saturate(1.6);-webkit-backdrop-filter:blur(16px) saturate(1.6);border:1px solid rgba(255,255,255,.1)}
+.fbtn2 svg{width:15px;height:15px}
+.fopts{gap:6px}
+.fopts button{width:34px;height:34px;padding:0;justify-content:center;font-size:16px;border-radius:50%;background:rgba(40,36,38,.6);border:1px solid rgba(255,255,255,.1);position:relative}
+.fopts button small{position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:99px;background:var(--loved);color:#fff!important;font-size:10px;line-height:16px;font-weight:700}
+.fopts button small:empty{display:none}
+.fopts button.on{background:var(--ink);border-color:var(--ink)}
+.fcount{display:none}
+
+/* ---- v31: Ticket-Schnipsel ---- */
+.tbit{position:fixed;width:6px;height:4px;border-radius:1px;background:var(--loved);pointer-events:none;z-index:60}
+.tbit:nth-of-type(2n){background:#ffd2cc;width:4px;height:5px}
+
+/* ---- v31: Für dich – Like, Kommentare, Teilen ---- */
+.side{gap:12px}
+.side button{font-size:10.5px;font-weight:500;text-shadow:0 1px 4px #000a}
+.side svg{width:48px;height:48px;padding:12px;stroke-width:1.9}
+.side .b-like svg{color:#fff}
+.side .b-like.on svg{background:#0007;color:var(--loved);fill:var(--loved)}
+.side .b-com svg,.side .b-share svg{color:#fff}
+.side .b-later.on svg{background:var(--later);color:#2a1d00;fill:#2a1d00}
+.side .b-no svg{width:40px;height:40px;padding:10px;color:#ddd;opacity:.85}
+.side .b-no.on svg{background:var(--ink);color:var(--bg);opacity:1}
+.side button.pop svg{animation:likepop .45s cubic-bezier(.3,1.6,.5,1)}
+@keyframes likepop{0%{transform:scale(1)}30%{transform:scale(.75)}70%{transform:scale(1.22)}100%{transform:scale(1)}}
+.bigheart{position:absolute;z-index:5;width:110px;height:110px;margin:-55px 0 0 -55px;pointer-events:none;color:var(--loved);filter:drop-shadow(0 6px 20px #0008);
+  animation:bigheart .85s cubic-bezier(.2,.9,.3,1) forwards}
+.bigheart svg{width:100%;height:100%;fill:currentColor;stroke:none}
+@keyframes bigheart{0%{transform:scale(0) rotate(var(--rot));opacity:0}15%{transform:scale(1.25) rotate(var(--rot));opacity:1}30%{transform:scale(.95) rotate(var(--rot))}70%{transform:scale(1) rotate(var(--rot));opacity:1}100%{transform:scale(1.3) translateY(-60px) rotate(var(--rot));opacity:0}}
+#ltabs2 .fbtn2,#ltabs2 .fopts button{flex:none}
+#ltabs2 .fopts{flex:none}
+
+/* ---- v32: Profil-Tabs Liste / Likes (wie TikTok) ---- */
+.ptabs{position:relative;display:grid;grid-template-columns:1fr 1fr;margin:0 -16px 10px;border-bottom:1px solid var(--line)}
+.ptabs button{display:flex;align-items:center;justify-content:center;gap:7px;height:44px;font-size:14px;font-weight:600;color:var(--mut);transition:color .2s}
+.ptabs button svg{width:19px;height:19px}
+.ptabs button[data-t="likes"] svg{stroke-width:1.9}
+.ptabs button.on{color:var(--ink)}
+.ptabs button[data-t="likes"].on svg{color:var(--loved);fill:var(--loved)}
+.ptabs i{position:absolute;bottom:-1px;left:25%;width:56px;margin-left:-28px;height:2.5px;border-radius:2px;background:var(--ink);transition:left .4s cubic-bezier(.3,1.4,.5,1)}
+.ptabs.r i{left:75%}
+#list{touch-action:pan-y}
+.stamp.s-like{top:auto;bottom:45%;color:var(--loved)}
+.c-like{color:var(--loved)}
+.c-like svg{fill:var(--loved);fill-opacity:.25}
+
+/* ---- v33: Streaming-Links, ganze Besetzung, Profil ohne Springen ---- */
+.prof{scrollbar-gutter:stable}
+#list{align-content:start}
+#lmore[hidden]{display:block!important;visibility:hidden}
+a.pl{color:var(--ink);text-decoration:none;transition:transform .15s,background .2s}
+a.pl:active{transform:scale(.95)}
+.pl svg{width:14px;height:14px;margin-left:-2px;color:var(--mut)}
+.cprov a{display:block;line-height:0}
+.prow2{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.prow2 small{font-size:11px;color:#ccc;margin-right:2px}
+.prow2 a{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px 0 3px;border-radius:99px;background:#0007;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#fff;text-decoration:none;font-size:12px;font-weight:600;border:1px solid #ffffff1a}
+.prow2 a img{width:24px;height:24px;border-radius:7px}
+.prow2 a.mine{border-color:var(--seen)}
+.prow2 a:active{transform:scale(.94)}
+h4 small{font-weight:500;color:var(--mut);font-size:12px;margin-left:4px}
+.dcast .call{flex:none;width:72px;font-size:11.5px;color:#ddd;text-align:center}
+.dcast .call i{display:grid;place-items:center;width:64px;height:64px;margin:0 auto 6px;border-radius:50%;background:var(--card2);border:1px dashed #ffffff40;font:700 15px Outfit,sans-serif;font-style:normal;color:var(--ink)}
+.dcast.all{flex-wrap:wrap;overflow:visible;row-gap:14px;justify-content:flex-start}
+
+/* ---- v33: Beschreibung bei „Für dich“ aufklappen (wie TikTok) ---- */
+.fyc .plot{cursor:pointer;transition:color .2s}
+.fyc .plot::after{content:''}
+.fyc::after{content:'';position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .35s;
+  background:linear-gradient(to top,rgba(0,0,0,.92) 0%,rgba(0,0,0,.75) 45%,rgba(0,0,0,.15) 75%,transparent)}
+.fyc.desc::after{opacity:1}
+.fyc .in{z-index:2}
+.fyc.desc .pwrap{opacity:.35;transform:scale(.94);transition:opacity .35s,transform .35s}
+.fyc .pwrap{transition:opacity .35s,transform .35s}
+.fyc.desc .plot{display:block;-webkit-line-clamp:unset;max-height:44vh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
+  -webkit-overflow-scrolling:touch;scrollbar-width:none;line-height:1.5;color:#fff;padding-bottom:4px;animation:descin .35s cubic-bezier(.2,.8,.2,1)}
+.fyc.desc .plot::-webkit-scrollbar{display:none}
+.fyc.desc .plot.long{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent)}
+@keyframes descin{from{opacity:.6;transform:translateY(8px)}to{opacity:1;transform:none}}
+.fyc .side{z-index:3}
+
+/* ---- v34: Poster ohne Groß-klein-Springen, Mosaik ohne Balken ---- */
+.pwrap{position:relative}
+.pwrap > .poster,.pwrap > .ph,.pwrap > div > .ph{position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);height:100%;width:auto;max-width:100%}
+.mosaic{align-content:start;grid-auto-rows:max-content;gap:4px;overflow:hidden}
+.mosaic span{display:block;width:100%;border-radius:5px}

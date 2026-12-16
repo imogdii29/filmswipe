@@ -1,7 +1,7 @@
 /* FilmSwipe Service Worker: App startet auch bei schlechtem Netz sofort.
    Eigene Dateien: erst Netz (damit Updates sofort da sind), sonst aus dem Speicher.
    Fremde Server (Wikipedia, Supabase …) werden nicht angefasst. */
-const CACHE = 'filmswipe-v2';
+const CACHE = 'filmswipe-v8';
 const SHELL = ['./', './index.html', './style.css', './app.js', './catalog.js', './config.js', './data/pool.js', './manifest.webmanifest', './icons/icon-192.png'];
 
 self.addEventListener('install', e => {
