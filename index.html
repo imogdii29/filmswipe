@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0d0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FilmSwipe">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/favicon.png">
+<meta http-equiv="Cache-Control" content="no-cache">
+<title>FilmSwipe</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=27">
+</head>
+<body>
+<div id="app">
+  <main id="views">
+    <!-- Entdecken -->
+    <section id="v-entdecken" class="view">
+      <header class="top">
+        <div class="brand">Film<span>Swipe</span></div>
+      </header>
+      <div id="unlock" class="unlock"><div class="bar"><i></i></div><span></span></div>
+      <div class="rspin" aria-hidden="true"></div>
+      <div id="deck" class="deck"></div>
+      <div class="acts">
+        <button id="undo" class="act back" aria-label="Zurück zum letzten Film" title="Zurück zum letzten Film" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span>Zurück</span></button>
+        <button class="act no" data-s="notseen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg><span>Nicht gesehen</span></button>
+        <button class="act dis" data-s="disliked"><i class="emo">💩</i><span>Meh</span></button>
+        <button class="act loved" data-s="loved"><svg viewBox="0 0 24 24"><path d="M12 22c4.4 0 7-2.9 7-6.8 0-3.5-2.3-5.9-4-8.2-.4 1.6-1.3 2.8-2.5 3.3C12.9 7 11.6 4.3 9 2c.3 3.3-1.6 5.2-3.2 7.4C4.6 11 4 12.8 5 15.6 5.9 19.6 8.6 22 12 22z"/></svg><span>Gefeiert</span></button>
+        <button class="act seen" data-s="seen"><svg viewBox="0 0 24 24"><path d="M4 12.5 9.5 18 20 6.5"/></svg><span>Gesehen</span></button>
+      </div>
+    </section>
+
+    <!-- Für dich -->
+    <section id="v-fuerdich" class="view">
+      <header class="top float"><div class="brand">Für <span>dich</span></div><button id="fywl" class="wlbtn" aria-label="Merkliste"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Merkliste<b></b></button></header>
+      <div class="rspin" aria-hidden="true"></div>
+      <div id="fy" class="fy"></div>
+    </section>
+
+    <!-- Suche -->
+    <section id="v-suche" class="view">
+      <header class="top"><div class="brand">Suchen</div></header>
+      <div class="sbox">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" type="search" placeholder="Film oder Serie suchen …" autocomplete="off">
+        <button id="fbtn" class="fbtn" aria-label="Filter"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><b></b></button>
+      </div>
+      <div id="fchips" class="fchips"></div>
+      <div id="results" class="results"></div>
+    </section>
+
+    <!-- Profil -->
+    <section id="v-profil" class="view">
+      <div class="scrollv prof">
+        <div class="hero">
+          <div id="mosaic" class="mosaic" aria-hidden="true"></div>
+          <button id="setbtn" class="gear" aria-label="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+          <div class="hin">
+            <label class="avatar" id="avwrap" title="Profilbild ändern">
+              <img id="avimg" alt="">
+              <span id="avinit"></span>
+              <input id="avfile" type="file" accept="image/*" hidden>
+              <i class="avedit"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></i>
+            </label>
+            <input id="pname" class="pname" maxlength="30" placeholder="Dein Name">
+            <div id="stats" class="stats"></div>
+            <div class="hmeta">
+              <div class="hrow"><div id="subs" class="subs mini"></div><button id="subedit" class="hedit" aria-label="Abos bearbeiten"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button></div>
+              <div class="hrow"><div id="genres" class="gchips"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pbody">
+          <div id="ltabs" class="seg">
+            <button data-l="loved" class="on">Gefeiert</button>
+            <button data-l="seen">Gesehen</button>
+            <button data-l="disliked">💩 Nicht gefeiert</button>
+            <button data-l="notseen">Nicht gesehen</button>
+          </div>
+          <div id="list" class="grid"></div>
+          <button id="lmore" class="lmore" aria-label="Ganze Liste öffnen"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+
+          <div id="setsrc" hidden>
+            <div class="card set">
+              <b>Konto</b>
+              <p class="hint" id="acctl"></p>
+              <div class="row wrap"><button id="alogin" class="btn">Anmelden</button><button id="alogout" class="btn ghost" hidden>Abmelden</button></div>
+            </div>
+            <div class="card set">
+              <label for="tmdbkey"><b>TMDB-Schlüssel (optional)</b></label>
+              <p class="hint">Nicht nötig – die App holt alle Filme auch so. Mit Schlüssel siehst du zusätzlich, wo etwas in Deutschland läuft, und fast jeder Titel bekommt ein Cover.</p>
+              <div class="row"><input id="tmdbkey" type="password" placeholder="API-Schlüssel oder Lese-Token" autocomplete="off"><button id="savekey" class="btn">Speichern</button></div>
+              <p id="keymsg" class="hint"></p>
+            </div>
+            <div class="card set">
+              <b>Daten</b>
+              <p class="hint">Alles wird nur in diesem Browser gespeichert.</p>
+              <div class="row wrap"><button id="export" class="btn ghost">Daten kopieren</button><button id="import" class="btn ghost">Daten einfügen</button><button id="reset" class="btn danger">Alles zurücksetzen</button></div>
+            </div>
+            <div class="card set">
+              <b>Quellen</b>
+              <p class="hint">Texte: Wikipedia (CC BY-SA) · Filmdaten: Wikidata · Serien-Cover: TVmaze (CC BY-SA) · Mit Schlüssel: Daten und Bilder von TMDB, Streaming-Daten von JustWatch. Dieses Produkt nutzt die TMDB-API, wird aber nicht von TMDB unterstützt oder zertifiziert.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav id="nav">
+    <a href="#entdecken" data-v="entdecken"><svg class="ti" viewBox="0 0 24 24"><path class="tf" d="M5 10h14l-1.6 10.2a1 1 0 0 1-1 .8H7.6a1 1 0 0 1-1-.8z"/><path d="M9.6 10.5l.6 10M14.4 10.5l-.6 10"/><path d="M5.6 10a2.6 2.6 0 0 1 1.6-4.6 3 3 0 0 1 4.8-2.2 3 3 0 0 1 4.8 2.2A2.6 2.6 0 0 1 18.4 10"/></svg><span>Entdecken</span></a>
+    <a href="#fuerdich" data-v="fuerdich"><svg class="ti" viewBox="0 0 24 24"><path class="tf" d="M4 5.5h16a1 1 0 0 1 1 1V10a2 2 0 0 0 0 4v3.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V14a2 2 0 0 0 0-4V6.5a1 1 0 0 1 1-1z"/><path d="M12 8.6l1 2 2.2.3-1.6 1.5.4 2.2-2-1.1-2 1.1.4-2.2-1.6-1.5 2.2-.3z" fill="currentColor"/></svg><span>Für dich</span></a>
+    <a href="#suche" data-v="suche"><svg class="ti" viewBox="0 0 24 24"><circle class="tf" cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Suche</span></a>
+    <a href="#profil" data-v="profil"><svg class="ti" viewBox="0 0 24 24"><circle class="tf" cx="12" cy="8" r="4"/><path class="tf" d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6z"/></svg><span>Profil</span></a>
+  </nav>
+
+  <!-- Bottom sheet & dialogs -->
+  <div id="scrim" class="scrim"></div>
+  <div id="sheet" class="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetc"></div></div>
+  <div id="ask" class="ask" hidden><div class="abox" role="dialog" aria-modal="true" aria-labelledby="askt"><div id="askc"></div></div></div>
+  <div id="det" class="ask det" hidden><div class="dbox" role="dialog" aria-modal="true" aria-labelledby="dett"><div id="detc"></div></div></div>
+  <div id="lpanel" class="lpanel" hidden>
+    <div class="lpbox">
+      <div class="lphead"><h3>Meine Filme</h3><button id="lpclose" class="dx" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <label id="lqw" class="lq"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lq" type="search" placeholder="In deinen Filmen suchen" autocomplete="off"><button type="button" id="lqx" aria-label="Suche leeren">×</button></label>
+      <div id="ltabs2" class="seg"></div>
+      <div id="lgrid" class="lgrid"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast"></div>
+  <div id="auth" class="intro auth" hidden>
+    <div class="ibox authbox">
+      <div class="brand big">Film<span>Swipe</span></div>
+      <h2 id="atitle">Willkommen zurück</h2>
+      <p class="authsub">Mit Konto sind deine Filme sicher gespeichert – auf jedem Gerät.</p>
+      <div id="aseg" class="seg aseg"><button type="button" data-m="in" class="on">Anmelden</button><button type="button" data-m="up">Registrieren</button></div>
+      <form id="aform" novalidate>
+        <input id="aname" class="ain" maxlength="30" placeholder="Dein Name" autocomplete="nickname" hidden>
+        <input id="amail" class="ain" type="email" placeholder="E-Mail" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false">
+        <input id="apw" class="ain" type="password" placeholder="Passwort (mind. 6 Zeichen)" autocomplete="current-password">
+        <p id="aerr" class="aerr" role="alert"></p>
+        <button id="ago" class="btn big" type="submit">Anmelden</button>
+      </form>
+      <button id="aforgot" class="alink" type="button">Passwort vergessen?</button>
+      <button id="authskip" class="alink" type="button" hidden>Erstmal ohne Konto weiter</button>
+      <p id="anote" class="anote" hidden>Hinweis: Konten sind noch nicht eingerichtet. Bis dahin bleiben deine Filme auf diesem Gerät (mit Sicherung auf dem PC).</p>
+    </div>
+  </div>
+  <div id="intro" class="intro" hidden>
+    <div class="ibox">
+      <div class="brand big">Film<span>Swipe</span></div>
+      <p>Sammle die Filme und Serien, die du kennst. Je mehr du swipest, desto besser wird deine „Für dich“-Seite.</p>
+      <div class="gest">
+        <div><b class="c-seen">→ Rechts</b>Gesehen</div>
+        <div><b class="c-no">← Links</b>Nicht gesehen</div>
+        <div><b class="c-loved">↑ Hoch</b>Richtig gefeiert</div>
+        <div><b style="color:#c58b4c">↓ Runter</b>Gesehen, aber nicht gefeiert 💩</div>
+        <div><b class="c-later">🔖 Oben rechts</b>Für später merken</div>
+      </div>
+      <input id="iname" class="pname" maxlength="30" placeholder="Wie heißt du?">
+      <button id="istart" class="btn big">Los geht's</button>
+    </div>
+  </div>
+</div>
+<script src="config.js?v=27"></script>
+<script src="catalog.js?v=27"></script>
+<script src="data/pool.js?v=27" onerror="window.POOL_DATA=[]"></script>
+<script src="app.js?v=27"></script>
+</body>
+</html>

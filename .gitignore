@@ -1,0 +1,4 @@
+backup/
+.claude/
+__pycache__/
+*.tmp

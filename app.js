@@ -1,0 +1,1747 @@
+{
+'use strict';
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+const UNLOCK = 5;
+const LABEL = {seen:'Gesehen', loved:'Gefeiert', notseen:'Nicht gesehen', later:'Gemerkt', dismissed:'Kein Interesse', disliked:'Nicht gefeiert'};
+const ICON = {
+  seen:'<svg viewBox="0 0 24 24"><path d="M4 12.5 9.5 18 20 6.5"/></svg>',
+  loved:'<svg viewBox="0 0 24 24"><path d="M12 22c4.4 0 7-2.9 7-6.8 0-3.5-2.3-5.9-4-8.2-.4 1.6-1.3 2.8-2.5 3.3C12.9 7 11.6 4.3 9 2c.3 3.3-1.6 5.2-3.2 7.4C4.6 11 4 12.8 5 15.6 5.9 19.6 8.6 22 12 22z"/></svg>',
+  later:'<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>',
+  notseen:'<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  disliked:'<i class="emo">💩</i>',
+  dismissed:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>'
+};
+
+/* ---------- Speicher ---------- */
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d }catch{ return d } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)) }catch{} }
+};
+const S = Object.assign({profile:{name:'',avatar:'',subs:[]}, r:{}, items:{}, key:'', intro:false}, store.get('fs_state', {}));
+if (!S.key && window.TMDB_KEY) S.key = String(window.TMDB_KEY).trim();
+/* Sicherung als Datei auf dem PC (nur über den lokalen Server auf localhost) */
+const BACKUP = location.hostname === 'localhost';
+let bkT = 0;
+const pushBackup = () => { if (!BACKUP) return; clearTimeout(bkT); bkT = setTimeout(() =>
+  fetch('/api/backup', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(S), keepalive:true}).catch(() => {}), 1500) };
+const save = () => { store.set('fs_state', S); pushBackup(); cloudPush() };
+const bkReady = !BACKUP ? Promise.resolve() : fetch('/api/backup').then(r => r.ok ? r.json() : null).then(b => {
+  const nb = Object.keys(b?.r || {}).length, nl = Object.keys(S.r).length;
+  if (b && nb > 0 && (nl === 0 || nl < nb * .5)){
+    // Browser-Speicher wurde geleert -> Sicherung zurückholen
+    store.set('fs_state_vor_wiederherstellung', S);
+    for (const [id, r] of Object.entries(S.r)) b.r[id] = b.r[id] && b.r[id].at > r.at ? b.r[id] : r;
+    b.items = Object.assign({}, b.items, S.items);
+    if (!b.profile?.name && S.profile.name) b.profile = S.profile;
+    store.set('fs_state', b); sessionStorage.setItem('fs_restored', nb); location.reload();
+    return new Promise(() => {});   // Start anhalten, gleich wird neu geladen
+  } else if (nl > 0) pushBackup();
+}).catch(() => {});
+/* ---------- Konto & Cloud-Speicher (Supabase) ----------
+   In config.js SUPABASE_URL + SUPABASE_KEY (der öffentliche „anon“-Schlüssel) eintragen.
+   Die Tabelle legt supabase/setup.sql an. Jeder sieht nur seine eigenen Daten. */
+const SB = {url: String(window.SUPABASE_URL || '').replace(/\/+$/, ''), key: String(window.SUPABASE_KEY || '')};
+const CLOUD = !!(SB.url && SB.key);
+let AUTH = store.get('fs_auth', null);
+const AUTH_ERR = [[/invalid login/i, 'E-Mail oder Passwort stimmt nicht.'], [/already registered|already exists/i, 'Mit dieser E-Mail gibt es schon ein Konto – melde dich an.'],
+  [/not confirmed/i, 'Bitte bestätige zuerst deine E-Mail (Link im Postfach).'], [/password.*(6|short|characters)/i, 'Das Passwort braucht mindestens 6 Zeichen.'],
+  [/valid email|invalid.*email|email.*invalid/i, 'Bitte gib eine gültige E-Mail ein.'], [/rate limit|too many/i, 'Zu viele Versuche – warte kurz.']];
+async function sbAuth(path, body, tok){
+  const r = await fetch(SB.url + '/auth/v1/' + path, {method:'POST', headers:{apikey:SB.key, 'Content-Type':'application/json', ...(tok ? {Authorization:'Bearer ' + tok} : {})}, body:JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok){ const m = j.msg || j.error_description || j.message || j.error || ('Fehler ' + r.status); throw new Error(AUTH_ERR.find(([re]) => re.test(m))?.[1] || m) }
+  return j;
+}
+function setSession(j){
+  AUTH = {at:j.access_token, rt:j.refresh_token, exp:Date.now() + (j.expires_in || 3600) * 1000, id:j.user?.id || AUTH?.id, email:j.user?.email || AUTH?.email};
+  store.set('fs_auth', AUTH);
+}
+async function authToken(){
+  if (!CLOUD || !AUTH) return null;
+  if (Date.now() > AUTH.exp - 60e3){
+    try{ setSession(await sbAuth('token?grant_type=refresh_token', {refresh_token:AUTH.rt})) }
+    catch(e){ if (/invalid|expired|not found/i.test(e.message)){ AUTH = null; store.set('fs_auth', null) } return null }
+  }
+  return AUTH.at;
+}
+async function cloudPull(){
+  const t = await authToken(); if (!t) return undefined;
+  const r = await fetch(`${SB.url}/rest/v1/user_state?select=state,updated_at&user_id=eq.${AUTH.id}`, {headers:{apikey:SB.key, Authorization:'Bearer ' + t}});
+  if (!r.ok) throw new Error('pull ' + r.status);
+  return (await r.json())[0] || null;
+}
+let clT = 0;
+async function cloudPushNow(){
+  const t = await authToken(); if (!t) return false;
+  const now = new Date().toISOString();
+  const r = await fetch(SB.url + '/rest/v1/user_state', {method:'POST', headers:{apikey:SB.key, Authorization:'Bearer ' + t, 'Content-Type':'application/json', Prefer:'resolution=merge-duplicates,return=minimal'},
+    body:JSON.stringify({user_id:AUTH.id, state:S, updated_at:now})});
+  if (r.ok){ S.syncAt = now; store.set('fs_state', S) }
+  return r.ok;
+}
+function cloudPush(){ if (!CLOUD || !AUTH) return; clearTimeout(clT); clT = setTimeout(() => cloudPushNow().catch(() => {}), 2000) }
+/* Rückkehr vom Bestätigungs-Link aus der E-Mail: Sitzung aus der Adresse übernehmen */
+const authFromLink = (async () => {
+  if (!CLOUD || !/access_token=/.test(location.hash)) return false;
+  const q = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', location.pathname + location.search + '#entdecken');
+  try{
+    const u = await (await fetch(SB.url + '/auth/v1/user', {headers:{apikey:SB.key, Authorization:'Bearer ' + q.get('access_token')}})).json();
+    setSession({access_token:q.get('access_token'), refresh_token:q.get('refresh_token'), expires_in:+q.get('expires_in') || 3600, user:u});
+    sessionStorage.setItem('fs_confirmed', '1');
+    return true;
+  }catch{ return false }
+})();
+/* Cloud-Stand mit diesem Gerät zusammenführen: pro Titel gewinnt die neuere Bewertung */
+function mergeState(c){
+  if (!c) return 0;
+  let n = 0;
+  for (const [id, r] of Object.entries(c.r || {})) if (!S.r[id] || (r.at || 0) > (S.r[id].at || 0)){ S.r[id] = r; n++ }
+  for (const [id, x] of Object.entries(c.items || {})) if (!S.items[id]){ S.items[id] = x }
+  if (c.profile){
+    if (!S.profile.name && c.profile.name) S.profile.name = c.profile.name;
+    if (!S.profile.avatar && c.profile.avatar) S.profile.avatar = c.profile.avatar;
+    if (!S.profile.subs?.length && c.profile.subs?.length) S.profile.subs = c.profile.subs;
+  }
+  if (c.intro) S.intro = true;
+  return n;
+}
+async function syncFromCloud(){
+  try{
+    const c = await cloudPull();
+    if (c === undefined) return;
+    if (!c){ await cloudPushNow(); return }                    // neues Konto: Daten von diesem Gerät hochladen
+    if (S.syncAt && c.updated_at <= S.syncAt) return;          // nichts Neues von anderen Geräten
+    const n = mergeState(c.state);
+    S.syncAt = c.updated_at; store.set('fs_state', S); pushBackup();
+    await cloudPushNow();
+    if (n && !sessionStorage.getItem('fs_synced')){ sessionStorage.setItem('fs_synced', '1'); location.reload() }
+  }catch(e){ /* offline – später nochmal */ }
+}
+const PC = store.get('fs_posters', {});      // Cover-Cache
+const TM = store.get('fs_tmdb', {});         // TMDB-Zuordnung & Details
+const savePC = () => store.set('fs_posters', PC);
+const saveTM = () => store.set('fs_tmdb', TM);
+
+const CAT = new Map(CATALOG.map(i => [i.id, i]));
+const POOL = new Map();                       // TMDB-Trends & Empfehlungen (nicht gespeichert)
+const item = id => CAT.get(id) || S.items[id] || POOL.get(id);
+const st = id => S.r[id]?.s;
+const WATCH = s => s==='seen'||s==='loved'||s==='disliked';
+const isWatched = id => WATCH(st(id));
+const typeName = it => it.k === 'tv' ? 'Serie' : 'Film';
+
+function slim(it){ const {id,t,o,y,k,g,a,p,f,n,w,dw,pop,poster,tmdb,fname} = it; return {id,t,o,y,k,g,a,p,f,n,w,dw,pop,poster,tmdb,fname} }
+function setStatus(it, s){
+  if (!CAT.has(it.id)){ if (!S.items[it.id]) resetFr(); S.items[it.id] = slim(it) }
+  if (s) S.r[it.id] = {s, at: Date.now()}; else delete S.r[it.id];
+  save(); dirty = true;
+}
+/* Reihen-Index (Katalog + Wikidata + gespeicherte Titel), wird bei Bedarf neu gebaut */
+let frIdx = null;
+const resetFr = () => { frIdx = null };
+function members(it){
+  if (!it.f) return [];
+  if (!frIdx){
+    frIdx = new Map();
+    const add = x => { if (!x.f) return; const l = frIdx.get(x.f) || []; if (!l.some(y => y.id === x.id)) l.push(x); frIdx.set(x.f, l) };
+    CATALOG.forEach(add); POOL.forEach(add); Object.values(S.items).forEach(x => add(item(x.id)));
+    frIdx.forEach(l => l.sort((a,b) => (a.n||99)-(b.n||99) || a.y-b.y));
+  }
+  return frIdx.get(it.f) || [];
+}
+const frName = it => it.fname || FRANCHISES[it.f] || '';
+
+/* ---------- Cover ---------- */
+const inflight = {};
+const WIKI = 'https://en.wikipedia.org';
+async function wikiThumb(key, base=WIKI){
+  const r = await fetch(base + '/api/rest_v1/page/summary/' + encodeURIComponent(key.replace(/ /g,'_')));
+  if (!r.ok) return null;
+  const j = await r.json();
+  if (j.type === 'disambiguation') return null;
+  const u = j.originalimage?.source || j.thumbnail?.source;
+  return u && !/\.svg/i.test(u) ? u : null;
+}
+async function wikiFind(title, year, tv){
+  const q = `${title} ${year||''} ${tv ? 'television series' : 'film'}`;
+  const r = await fetch(WIKI + '/w/rest.php/v1/search/page?limit=5&q=' + encodeURIComponent(q));
+  if (!r.ok) return null;
+  const j = await r.json();
+  const re = tv ? /series|show/i : /film/i;
+  const hit = (j.pages||[]).find(p => re.test(p.description||'')) || (j.pages||[])[0];
+  return hit ? wikiThumb(hit.key) : null;
+}
+async function tvmazeImg(title){
+  const r = await fetch('https://api.tvmaze.com/singlesearch/shows?q=' + encodeURIComponent(title));
+  if (!r.ok) return null;
+  const j = await r.json();
+  return j.image?.original || j.image?.medium || null;
+}
+/* Notfall: Plakat/Bild direkt aus Wikidata (P3383 Filmplakat, P18 Bild) */
+async function wdImage(qid){
+  const j = await (await fetch(`https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${qid}&format=json&origin=*`)).json();
+  const f = ['P3383','P18','P154'].map(p => j.claims?.[p]?.[0]?.mainsnak?.datavalue?.value).find(Boolean);
+  return f && !/\.svg$/i.test(f) ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(f)}?width=500` : null;
+}
+// fehlgeschlagene Cover einmalig neu versuchen (neue Quellen)
+if (!localStorage.getItem('fs_pcv3')){ for (const k in PC) if (!PC[k]) delete PC[k]; savePC(); localStorage.setItem('fs_pcv3','1') }
+function poster(it){
+  if (it.poster) return Promise.resolve(it.poster);
+  if (it.id in PC && (PC[it.id] || !S.key)) return Promise.resolve(PC[it.id] || null);
+  if (inflight[it.id]) return inflight[it.id];
+  return inflight[it.id] = (async () => {
+    let u = null;
+    try{
+      if (S.key){ try{ u = (await details(it))?.poster || null }catch{} }
+      if (!u && it.k === 'tv') u = await tvmazeImg(it.o || it.t);
+      else if (!u && it.w) u = await wikiThumb(it.w);
+      if (!u && it.dw) u = await wikiThumb(it.dw, 'https://de.wikipedia.org');
+      if (!u) u = await wikiFind(it.o || it.t, it.y, it.k === 'tv');
+      if (!u && it.id.startsWith('wd:')) u = await wdImage(it.id.slice(3));
+    }catch{ return null }        // Netzfehler: nicht cachen
+    PC[it.id] = u || ''; savePC();
+    return u;
+  })();
+}
+const hue = s => [...String(s)].reduce((h,c) => (h*31 + c.charCodeAt(0)) % 360, 7);
+const phHTML = (it, cls='ph') => `<div class="${cls} phx" style="--h1:${hue(it.t)};--h2:${(hue(it.t)+50)%360}"><small>${esc(it.k==='tv'?'SERIE':'FILM')}${it.y?' · '+esc(it.y):''}</small><b>${esc(it.t)}</b><i>FilmSwipe</i></div>`;
+/* Elemente mit data-pid bekommen ihr Cover nachgeladen */
+function fillPosters(root){
+  root.querySelectorAll('[data-pid]').forEach(el => {
+    const it = item(el.dataset.pid); el.removeAttribute('data-pid'); if (!it) return;
+    poster(it).then(u => {
+      if (!u) return;
+      const img = new Image(); img.alt = ''; img.className = el.dataset.cls || 'poster'; img.referrerPolicy = 'no-referrer'; img.draggable = false;
+      img.onload = () => { el.replaceWith(img); const bg = img.closest('.cardx,.fyc')?.querySelector('.bg'); if (bg && !bg.style.backgroundImage) bg.style.backgroundImage = `url("${u}")`; };
+      img.src = u;
+    });
+  });
+}
+const knownPoster = it => it.poster || PC[it.id] || null;
+const posterSlot = (it, cls='poster') => { const u = knownPoster(it);
+  return u ? `<img class="${cls}" src="${esc(u)}" alt="" referrerpolicy="no-referrer" draggable="false" decoding="sync">`
+           : `<div data-pid="${esc(it.id)}" data-cls="${cls}" style="display:contents">${phHTML(it, cls==='poster'?'ph':cls+' ph')}</div>` };
+
+/* ---------- TMDB (optional) ---------- */
+const TMDB_GENRES = {28:['Action'],12:['Abenteuer'],16:['Animation'],35:['Komödie'],80:['Krimi'],99:['Doku'],18:['Drama'],10751:['Familie'],14:['Fantasy'],36:['Historie'],27:['Horror'],10402:['Musical'],9648:['Mystery'],10749:['Romantik'],878:['Sci-Fi'],53:['Thriller'],10752:['Krieg'],37:['Western'],10759:['Action','Abenteuer'],10765:['Sci-Fi','Fantasy'],10762:['Familie'],10768:['Krieg'],10764:['Reality'],10767:['Talk'],10763:['News'],10766:['Drama']};
+async function tmdb(path, params={}){
+  const u = new URL('https://api.themoviedb.org/3' + path);
+  u.searchParams.set('language','de-DE');
+  for (const [k,v] of Object.entries(params)) u.searchParams.set(k, v);
+  const h = {};
+  if (S.key.length > 40) h.Authorization = 'Bearer ' + S.key; else u.searchParams.set('api_key', S.key);
+  const r = await fetch(u, {headers:h});
+  if (!r.ok) throw new Error('TMDB ' + r.status);
+  return r.json();
+}
+function fromTmdb(x, kind){
+  kind = x.media_type || kind;
+  if (kind !== 'movie' && kind !== 'tv') return null;
+  const g = [...new Set((x.genre_ids || (x.genres||[]).map(z=>z.id)).flatMap(id => TMDB_GENRES[id]||[]))];
+  return {id:`tmdb:${kind}:${x.id}`, tmdb:x.id, k:kind, t:x.title||x.name, o:x.original_title||x.original_name, y:+(x.release_date||x.first_air_date||'').slice(0,4)||null,
+    g, a:[], p:x.overview||'', poster:x.poster_path ? 'https://image.tmdb.org/t/p/w500'+x.poster_path : null, pop:x.popularity||0, votes:x.vote_count||0};
+}
+const catKeys = new Set(CATALOG.map(c => norm(c.o)+'|'+c.y));
+const dupOfCatalog = x => [x.y, x.y-1, x.y+1].some(y => catKeys.has(norm(x.o)+'|'+y)) || CATALOG.some(c => norm(c.t) === norm(x.t) && Math.abs(c.y-(x.y||0)) <= 1);
+async function tmdbId(it){
+  if (it.tmdb) return it.tmdb;
+  const c = TM['id:'+it.id]; if (c !== undefined && c !== null) return c;
+  const tv = it.k === 'tv';
+  if (it.id.startsWith('wd:')){
+    try{
+      const j = await (await fetch(`${WD}/w/api.php?action=wbgetclaims&entity=${it.id.slice(3)}&property=${tv ? 'P4983' : 'P4947'}&format=json&origin=*`)).json();
+      const v = Object.values(j.claims||{})[0]?.[0]?.mainsnak?.datavalue?.value;
+      if (v){ TM['id:'+it.id] = +v; saveTM(); return +v }
+    }catch{}
+  }
+  const j = await tmdb(tv ? '/search/tv' : '/search/movie', tv ? {query:it.o||it.t, first_air_date_year:it.y} : {query:it.o||it.t, year:it.y});
+  const id = j.results?.[0]?.id || null;
+  TM['id:'+it.id] = id; saveTM(); return id;
+}
+/* Details: Schauspieler, Anbieter (DE), Reihe */
+async function details(it){
+  if (!S.key) return wdEnrich(it);
+  const key = 'd:'+it.id;
+  if (TM[key] && TM[key].v === 2 && Date.now() - TM[key].at < 864e5) return TM[key];
+  const id = await tmdbId(it); if (!id) return wdEnrich(it);
+  const j = await tmdb(`/${it.k==='tv'?'tv':'movie'}/${id}`, {append_to_response:'credits,watch/providers'});
+  const pr = j['watch/providers']?.results?.DE || {};
+  const IMG = 'https://image.tmdb.org/t/p/';
+  const pv = (list, t) => (list||[]).map(p => ({n:p.provider_name, logo:p.logo_path ? IMG+'w92'+p.logo_path : null, t}));
+  const provs = [...pv(pr.flatrate,'abo'), ...pv(pr.free,'gratis'), ...pv(pr.ads,'gratis'), ...pv(pr.rent,'leihen'), ...pv(pr.buy,'kaufen')]
+    .filter((p, i, a) => a.findIndex(x => x.n === p.n) === i);
+  const d = {v:2, at:Date.now(), cast:(j.credits?.cast||[]).slice(0,4).map(c=>c.name),
+    castFull:(j.credits?.cast||[]).slice(0,10).map(c => ({n:c.name, r:c.character, img:c.profile_path ? IMG+'w185'+c.profile_path : null})),
+    provs, link: pr.link || null,
+    prov:[...new Set((pr.flatrate||[]).concat(pr.free||[], pr.ads||[]).map(p=>p.provider_name))],
+    plot:j.overview||'', coll:j.belongs_to_collection ? {id:j.belongs_to_collection.id, name:j.belongs_to_collection.name} : null,
+    poster:j.poster_path ? 'https://image.tmdb.org/t/p/w500'+j.poster_path : null};
+  TM[key] = d; saveTM();
+  if (!it.a?.length && d.cast.length) it.a = d.cast.slice(0,3);
+  if (!it.p && d.plot) it.p = d.plot;
+  if (S.items[it.id]) { S.items[it.id].a = it.a; S.items[it.id].p = it.p; save(); }
+  return d;
+}
+const provId = name => PROVIDER_MATCH.find(([re]) => re.test(name))?.[1];
+const provHTML = d => {
+  if (d?.provs){
+    if (!d.provs.length) return '<p class="pnone">Gerade bei keinem Streaming-Dienst in Deutschland.</p>';
+    const grp = {abo:'Im Abo', gratis:'Gratis', leihen:'Leihen', kaufen:'Kaufen'};
+    return `<div class="provs">${Object.keys(grp).map(t => { const l = d.provs.filter(p => p.t === t); return l.length ? `<div class="pg"><small>${grp[t]}</small><div>${l.slice(0,8).map(p => `<span class="pl ${S.profile.subs.includes(provId(p.n))?'mine':''}" title="${esc(p.n)}">${p.logo ? `<img src="${esc(p.logo)}" alt="">` : ''}<em>${esc(p.n)}</em></span>`).join('')}</div></div>` : '' }).join('')}<p class="jwc">Streaming-Daten: JustWatch</p></div>`;
+  }
+  return !d?.prov?.length ? '' : `<div class="prov">${d.prov.slice(0,6).map(n => `<span class="${S.profile.subs.includes(provId(n))?'mine':''}">${esc(n)}</span>`).join('')}</div>`;
+};
+/* kleine Logo-Reihe auf den Swipe-Karten: nur Abo/Gratis, eigene Abos zuerst */
+const provMini = d => {
+  const l = (d?.provs||[]).filter(p => p.t === 'abo' || p.t === 'gratis').sort((a,b) => S.profile.subs.includes(provId(b.n)) - S.profile.subs.includes(provId(a.n))).slice(0,4);
+  return l.map(p => p.logo ? `<img src="${esc(p.logo)}" alt="${esc(p.n)}" title="${esc(p.n)}" class="${S.profile.subs.includes(provId(p.n))?'mine':''}">` : '').join('');
+};
+/* Filmreihe aus TMDB holen, damit auch gesuchte Filme schlau sind */
+async function tmdbCollection(it){
+  if (!S.key || it.k !== 'movie' || it.f) return [];
+  const d = await details(it); if (!d?.coll) return [];
+  const j = await tmdb('/collection/' + d.coll.id);
+  const parts = (j.parts||[]).filter(p => p.release_date).sort((a,b) => a.release_date.localeCompare(b.release_date));
+  const f = 'tmdbc:' + d.coll.id, fname = d.coll.name.replace(/\s*[-–]?\s*(Filmreihe|Collection|Reihe)$/i,'');
+  return parts.map((p,i) => {
+    const x = fromTmdb(p, 'movie'); x.f = f; x.n = i+1; x.fname = fname;
+    const ex = item(x.id); if (ex) Object.assign(ex, {f, n:i+1, fname}); else POOL.set(x.id, x);
+    return item(x.id);
+  });
+}
+async function loadTrending(){
+  if (!S.key) return;
+  try{
+    const pages = await Promise.all([1,2,3].map(p => tmdb('/trending/all/week', {page:p})));
+    pages.flatMap(p => p.results||[]).map(x => fromTmdb(x)).filter(x => x && x.poster && !dupOfCatalog(x)).forEach(x => { if (!item(x.id)) POOL.set(x.id, x) });
+    if (cur === 'entdecken' && deckList.length < 3) fillDeck();
+  }catch(e){ toast('TMDB nicht erreichbar – prüfe den Schlüssel') }
+}
+
+/* ---------- Wikidata (ohne Schlüssel): alle Filme & Serien, Neuheiten, Cast, deutscher Plot ---------- */
+const WD = 'https://www.wikidata.org';
+const SPARQL = 'https://query.wikidata.org/sparql';
+const FILM_CLS = 'wd:Q11424 wd:Q202866 wd:Q29168811';
+const TV_CLS = 'wd:Q5398426 wd:Q581714 wd:Q63952888 wd:Q1259759 wd:Q526877';
+const GMAP = [[/superhero/,'Superhelden'],[/science fiction|sci-fi|cyberpunk|space/,'Sci-Fi'],[/animat|anime/,'Animation'],[/action|martial arts/,'Action'],
+  [/adventure/,'Abenteuer'],[/comedy|sitcom|comedic|parody/,'Komödie'],[/crime|gangster|heist|detective|police|neo-noir|noir/,'Krimi'],[/horror|slasher|zombie|monster/,'Horror'],
+  [/thriller|suspense/,'Thriller'],[/fantasy|fairy/,'Fantasy'],[/romance|romantic/,'Romantik'],[/musical|music/,'Musical'],[/family|children|teen/,'Familie'],
+  [/mystery/,'Mystery'],[/western/,'Western'],[/\bwar\b/,'Krieg'],[/documentary/,'Doku'],[/drama/,'Drama']];
+const mapGenres = ge => [...new Set((ge||[]).flatMap(l => GMAP.filter(([re]) => re.test(l.toLowerCase())).map(x => x[1])))].slice(0, 4);
+const catWiki = new Set(CATALOG.filter(c => c.w).map(c => norm(c.w)));
+const isCatDup = x => (x.w && catWiki.has(norm(x.w))) || dupOfCatalog(x);
+function fromWd(r){
+  const x = {id:r.id, k:r.k, t:r.t, o:r.o||r.t, y:r.y, g:mapGenres(r.ge), a:[], p:'', w:r.w, dw:r.dw, pop:r.pop};
+  if (r.f){ x.f = r.f; x.fname = r.fname; if (r.n) x.n = r.n }
+  return x;
+}
+function addPool(recs){
+  let n = 0;
+  for (const r of recs){
+    if (!r || !r.t || !r.y) continue;
+    const x = fromWd(r);
+    if (isCatDup(x) || CAT.has(x.id)) continue;
+    const ex = item(x.id);
+    if (ex){ if (!ex.f && x.f) Object.assign(ex, {f:x.f, n:x.n, fname:x.fname}); continue }
+    POOL.set(x.id, x); n++;
+  }
+  if (n) { resetFr(); dirty = true }
+  return n;
+}
+async function sparql(q){
+  const r = await fetch(SPARQL + '?format=json&query=' + encodeURIComponent(q), {headers:{Accept:'application/sparql-results+json'}});
+  if (!r.ok) throw new Error('SPARQL ' + r.status);
+  return (await r.json()).results.bindings;
+}
+/* gleiche Felder wie tools/build_pool.py */
+async function wdHydrate(ids){
+  if (!ids.length) return [];
+  const q = `SELECT ?item (MAX(?sl0) AS ?sl) (SAMPLE(?tl) AS ?t) (SAMPLE(?ol) AS ?o) (SAMPLE(?ml) AS ?m) (MIN(?yr) AS ?y)
+   (GROUP_CONCAT(DISTINCT ?gl;separator="|") AS ?g) (SAMPLE(?ew) AS ?en) (SAMPLE(?dw0) AS ?de)
+   (SAMPLE(?ser) AS ?s) (SAMPLE(?snl) AS ?sn) (SAMPLE(?snm) AS ?snx) (SAMPLE(?ord) AS ?n) (MAX(?tv0) AS ?tv) WHERE {
+   VALUES ?item { ${ids.map(i => 'wd:' + i).join(' ')} }
+   ?item wikibase:sitelinks ?sl0.
+   OPTIONAL { ?item rdfs:label ?tl FILTER(LANG(?tl)="de") }
+   OPTIONAL { ?item rdfs:label ?ol FILTER(LANG(?ol)="en") }
+   OPTIONAL { ?item rdfs:label ?ml FILTER(LANG(?ml)="mul") }
+   OPTIONAL { ?item wdt:P577|wdt:P580 ?d BIND(YEAR(?d) AS ?yr) }
+   OPTIONAL { ?item wdt:P136 ?gn. ?gn rdfs:label ?gl FILTER(LANG(?gl)="en") }
+   OPTIONAL { ?ea schema:about ?item; schema:isPartOf <https://en.wikipedia.org/>; schema:name ?ew }
+   OPTIONAL { ?da schema:about ?item; schema:isPartOf <https://de.wikipedia.org/>; schema:name ?dw0 }
+   OPTIONAL { ?item p:P179 ?ss. ?ss ps:P179 ?ser. OPTIONAL { ?ss pq:P1545 ?ord } OPTIONAL { ?ser rdfs:label ?snl FILTER(LANG(?snl)="de") } OPTIONAL { ?ser rdfs:label ?snm FILTER(LANG(?snm)="mul") } }
+   BIND(IF(EXISTS { VALUES ?tc { ${TV_CLS} } ?item wdt:P31 ?tc }, 1, 0) AS ?tv0)
+  } GROUP BY ?item`;
+  const rows = await sparql(q);
+  return rows.map(b => {
+    const v = Object.fromEntries(Object.entries(b).map(([k,x]) => [k, x.value]));
+    const r = {id:'wd:' + v.item.split('/').pop(), k:v.tv === '1' ? 'tv' : 'movie', t:v.t || v.m || v.o, o:v.o || v.m || v.t, y:+v.y || null, pop:+v.sl || 0,
+      ge:(v.g||'').split('|').filter(Boolean), w:v.en, dw:v.de};
+    if (v.s){ r.f = 'wd:' + v.s.split('/').pop(); r.fname = v.sn || v.snx; const n = parseInt(v.n); if (n > 0 && n < 50) r.n = n }
+    return r;
+  });
+}
+/* großer Grundstock (vorab gebaut) */
+function loadPool(){
+  if (Array.isArray(window.POOL_DATA)) addPool(window.POOL_DATA);
+}
+/* Neuheiten: einmal am Tag frisch aus Wikidata */
+async function loadFresh(force){
+  const c = store.get('fs_fresh', null);
+  if (c?.items) addPool(c.items);
+  if (!force && c && Date.now() - c.at < 864e5) return;
+  const d = new Date(Date.now() - 400*864e5).toISOString().slice(0,10);
+  const top = (cls, prop, n) => sparql(`SELECT ?item (MAX(?sl0) AS ?sl) WHERE { VALUES ?cls {${cls}} ?item wdt:P31 ?cls; wdt:${prop} ?d; wikibase:sitelinks ?sl0.
+    FILTER(?sl0 > 8 && ?d >= "${d}T00:00:00Z"^^xsd:dateTime && ?d <= NOW()) } GROUP BY ?item ORDER BY DESC(?sl) LIMIT ${n}`).then(r => r.map(b => b.item.value.split('/').pop()));
+  try{
+    const ids = [...new Set([...(await top(FILM_CLS, 'P577', 90)), ...(await top(TV_CLS, 'P580', 50))])];
+    const items = [];
+    for (let i = 0; i < ids.length; i += 70) items.push(...await wdHydrate(ids.slice(i, i+70)));
+    store.set('fs_fresh', {at:Date.now(), items});
+    if (addPool(items) && cur === 'entdecken' && deckList.length < 3) fillDeck();
+  }catch(e){ /* offline oder Wikidata ausgelastet – nächster Versuch beim nächsten Start */ }
+}
+/* Hype-Radar: Welche Filme/Serien werden gerade auf Wikipedia (de + en) am meisten aufgerufen?
+   Was auf TikTok & Co. viral geht, landet fast immer auch dort. Täglich frisch, ohne Schlüssel. */
+const HYPE = new Map();   // item-id -> 0…1
+const hype = it => HYPE.get(it.id) || 0;
+async function sparqlPost(q){
+  const r = await fetch(SPARQL, {method:'POST', headers:{Accept:'application/sparql-results+json', 'Content-Type':'application/x-www-form-urlencoded'}, body:'query=' + encodeURIComponent(q)});
+  if (!r.ok) throw new Error('SPARQL ' + r.status);
+  return (await r.json()).results.bindings;
+}
+async function loadHype(force){
+  const c = store.get('fs_hype', null);
+  const apply = c => { HYPE.clear(); if (c.items) addPool(c.items); for (const [id, v] of c.score) HYPE.set(id, v); hypeMap(c); dirty = true };
+  if (c?.score) apply(c);
+  if (!force && c && Date.now() - c.at < 864e5) return;
+  try{
+    const views = {de:new Map(), en:new Map()};
+    const days = [1, 2, 3].map(n => new Date(Date.now() - n*864e5));
+    await Promise.all(['de','en'].flatMap(l => days.map(async d => {
+      const p = d.toISOString().slice(0,10).split('-');
+      const r = await fetch(`https://wikimedia.org/api/rest_v1/metrics/pageviews/top/${l}.wikipedia/all-access/${p[0]}/${p[1]}/${p[2]}`);
+      if (!r.ok) return;
+      for (const a of (await r.json()).items?.[0]?.articles || []){
+        if (/^(Spezial|Special|Wikipedia|Datei|File|Hauptseite|Main_Page|Portal|Kategorie|Category|Hilfe|Help)[:_]/i.test(a.article) || /^(Hauptseite|Main_Page)$/.test(a.article)) continue;
+        const t = a.article.replace(/_/g, ' ');
+        views[l].set(t, (views[l].get(t) || 0) + a.views);
+      }
+    })));
+    // welche dieser Artikel sind Filme oder Serien?
+    const found = new Map();  // qid -> views
+    for (const l of ['de','en']){
+      const titles = [...views[l].keys()];
+      for (let i = 0; i < titles.length; i += 150){
+        const vals = titles.slice(i, i+150).map(t => `"${t.replace(/\\/g,'').replace(/"/g,'\\"')}"@${l}`).join(' ');
+        const rows = await sparqlPost(`SELECT ?item ?t WHERE { VALUES ?t { ${vals} } ?a schema:name ?t; schema:isPartOf <https://${l}.wikipedia.org/>; schema:about ?item. ?item wdt:P31 ?c. VALUES ?c { ${FILM_CLS} ${TV_CLS} } }`);
+        for (const b of rows){ const q = b.item.value.split('/').pop(); found.set(q, (found.get(q) || 0) + (views[l].get(b.t.value) || 0) * (l === 'de' ? 1 : .25)) }
+      }
+    }
+    const qids = [...found.keys()];
+    const need = qids.filter(q => !item('wd:' + q)), items = [];
+    for (let i = 0; i < need.length; i += 70) items.push(...await wdHydrate(need.slice(i, i+70)));
+    const rec = q => item('wd:' + q) || items.find(r => r.id === 'wd:' + q);
+    const yNow = new Date().getFullYear();
+    // nur echte, benannte Titel; Neues zählt voll, Älteres nur bei richtig viel Aufmerksamkeit
+    const w = q => { const r = rec(q); if (!r?.t || /^Q\d+$/.test(r.t)) return 0; const v = found.get(q) * (r.y >= yNow - 2 ? 1 : .35); return (r.pop || 0) >= 8 || v > 30000 ? v : 0 };
+    const ranked = qids.filter(q => w(q) > 0).sort((a,b) => w(b) - w(a)).slice(0, 80);
+    const score = ranked.map((q, i) => ['wd:' + q, Math.max(.15, 1 - i / Math.max(ranked.length, 40))]);
+    const keep = new Set(ranked.map(q => 'wd:' + q));
+    const data = {at:Date.now(), items: items.filter(r => keep.has(r.id) && r.t), score};
+    store.set('fs_hype', data); apply(data);
+    if (cur === 'entdecken' && deckList.length < 3) fillDeck();
+  }catch(e){ /* nächster Versuch beim nächsten Start */ }
+}
+/* Katalog-Filme laufen unter eigener ID: Hype auf sie übertragen */
+function hypeMap(c){
+  for (const [id, v] of c.score){
+    const x = item(id); if (x) continue;
+    const r = (c.items||[]).find(r => r.id === id); if (!r) continue;
+    const f = fromWd(r);
+    const cat = CATALOG.find(k => k.k === f.k && Math.abs((k.y||0) - (f.y||0)) <= 1 && ((k.w && f.w && norm(k.w) === norm(f.w)) || norm(k.o) === norm(f.o) || norm(k.t) === norm(f.t)));
+    if (cat) HYPE.set(cat.id, v);
+  }
+}
+/* Suche: alle Filme & Serien auf Wikidata */
+async function wdSearch(q){
+  const u = new URL(WD + '/w/api.php');
+  const filter = 'haswbstatement:' + [...FILM_CLS.split(' '), ...TV_CLS.split(' ')].map(c => 'P31=' + c.slice(3)).join('|');
+  Object.entries({action:'query', list:'search', srsearch:q + ' ' + filter, srlimit:'15', srprop:'', format:'json', origin:'*'}).forEach(([k,v]) => u.searchParams.set(k, v));
+  const j = await (await fetch(u)).json();
+  const ids = (j.query?.search||[]).map(s => s.title).filter(t => /^Q\d+$/.test(t));
+  const known = ids.filter(i => item('wd:' + i)).map(i => item('wd:' + i));
+  const recs = await wdHydrate(ids.filter(i => !item('wd:' + i)));
+  addPool(recs);
+  const rank = new Map(ids.map((id, i) => ['wd:' + id, i]));
+  return [...known, ...recs.map(r => item(r.id)).filter(Boolean)]
+    .sort((a,b) => (b.pop||0)/(1+rank.get(b.id)/3) - (a.pop||0)/(1+rank.get(a.id)/3));
+}
+/* Details ohne Schlüssel: Schauspieler (Wikidata) + deutscher Plot (Wikipedia) */
+async function wdEnrich(it){
+  const key = 'w:' + it.id;
+  if (TM[key] && (TM[key].plot || it.p || !(it.dw || it.w))) return apply(TM[key]);
+  const d = {cast:[], prov:[], plot:''};
+  const jobs = [];
+  if (it.id.startsWith('wd:') && !it.a?.length) jobs.push((async () => {
+    const qid = it.id.slice(3);
+    const s = await (await fetch(`${WD}/w/rest.php/wikibase/v1/entities/items/${qid}/statements?property=P161`)).json();
+    const ids = (s.P161||[]).slice(0, 4).map(x => x.value?.content).filter(Boolean);
+    if (!ids.length) return;
+    const l = await (await fetch(`${WD}/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels&languages=de|en&format=json&origin=*`)).json();
+    d.cast = ids.map(i => l.entities?.[i]?.labels?.de?.value || l.entities?.[i]?.labels?.en?.value).filter(Boolean);
+  })().catch(() => {}));
+  if (!it.p && (it.dw || it.w)) jobs.push((async () => {
+    const lang = it.dw ? 'de' : 'en', page = it.dw || it.w;
+    const j = await (await fetch(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(page.replace(/ /g,'_'))}`)).json();
+    let t = (j.extract || '').replace(/\s+/g, ' ').trim();
+    if (t.length > 420) t = t.slice(0, 420).replace(/[^.!?]*$/, '') || t.slice(0, 400) + ' …';
+    d.plot = t;
+  })().catch(() => {}));
+  if (!jobs.length) return null;
+  await Promise.all(jobs);
+  TM[key] = d; saveTM();
+  return apply(d);
+  function apply(d){
+    if (!it.a?.length && d.cast?.length) it.a = d.cast.slice(0, 3);
+    if (!it.p && d.plot) it.p = d.plot;
+    if (S.items[it.id]){ S.items[it.id].a = it.a; S.items[it.id].p = it.p; save() }
+    return d;
+  }
+}
+const isNew = it => it.y && it.y >= new Date().getFullYear() - 1;
+/* Bekanntheit 0…1 (Wikidata-Sprachversionen; Katalog zählt als sehr bekannt) */
+const popW = it => Math.max(0, Math.min(1, (Math.log10((it.pop ?? 150) + 1) - 1) / 1.5));
+
+/* ---------- Geschmacksprofil ---------- */
+function taste(){
+  const gw = {}, aw = {}, yw = {}, kw = {}; let nY = 0;
+  for (const [id, r] of Object.entries(S.r)){
+    const it = item(id); if (!it) continue;
+    const w = {loved:3, seen:1.5, disliked:-.8, notseen:-.15, dismissed:-1, later:1}[r.s] || 0;
+    (it.g||[]).forEach(g => gw[g] = (gw[g]||0) + w);
+    if (r.s === 'loved' || r.s === 'seen') (it.a||[]).forEach(a => aw[a] = (aw[a]||0) + (r.s==='loved'?2:1));
+    // In welchen Jahren schaut die Person? (gesehen = ja, nicht gesehen = eher nicht)
+    if (it.y){ const dec = Math.floor(it.y / 5) * 5; const yv = {loved:1.5, seen:1, disliked:.8, notseen:-.35}[r.s] || 0; yw[dec] = (yw[dec]||0) + yv; nY += Math.abs(yv) }
+    if (WATCH(r.s)) kw[it.k] = (kw[it.k]||0) + 1;
+  }
+  const max = Math.max(1, ...Object.values(gw));
+  for (const g in gw) gw[g] /= max;
+  const ymax = Math.max(1, ...Object.values(yw));
+  for (const y in yw) yw[y] /= ymax;
+  return {gw, aw, yw, kw, nY};
+}
+const affinity = (it, T) => (it.g||[]).reduce((s,g) => s + (T.gw[g]||0), 0) / Math.sqrt((it.g||[]).length || 1);
+
+/* Reihen-Logik: frühere Teile gesehen? */
+function seriesInfo(it){
+  if (!it.f) return {};
+  const ms = members(it);
+  const ordered = ms.filter(m => m.n);
+  const earlier = it.n ? ordered.filter(m => m.n < it.n) : ordered;
+  return {
+    ms, earlier,
+    earlierNo: earlier.some(m => st(m.id) === 'notseen'),
+    earlierOpen: it.n ? earlier.some(m => !st(m.id)) : false,
+    earlierSeen: earlier.length > 0 && earlier.every(m => isWatched(m.id)),
+    prevSeen: it.n ? ordered.some(m => m.n === it.n-1 && isWatched(m.id)) : ms.some(m => m.id !== it.id && isWatched(m.id)),
+    anyLoved: ms.some(m => m.id !== it.id && st(m.id) === 'loved')
+  };
+}
+
+/* ---------- Entdecken (Swipe-Feed) ---------- */
+let deckList = [], history = [], dirty = true, cur = '', riseNext = false;
+const skipped = new Set();
+
+function discoverScore(it, T){
+  if (it.y > new Date().getFullYear()) return 0;              // noch nicht erschienen
+  // Ziel: Titel zeigen, bei denen man raten würde „könnte er gesehen haben“ –
+  // bekannt, passendes Jahrzehnt, passende Genres, gerade im Hype, Reihen-Logik.
+  const yf = it.y && T.nY > 6 ? (T.yw[Math.floor(it.y / 5) * 5] || 0) : .3;      // Jahre, in denen die Person schaut
+  const kf = (T.kw[it.k] || 0) / Math.max(1, (T.kw.movie || 0) + (T.kw.tv || 0));  // Filme vs. Serien
+  let s = .4 + affinity(it, T) * .8 + yf * .9 + kf * .3;
+  s += popW(it) * 2.2 + (isNew(it) ? .2 : 0);                 // Bekanntes zuerst, Neues leicht vorne
+  s += hype(it) * 2.4;                                         // gerade angesagt (TikTok, Kino, Streaming-Hits)
+  if (T.aw && (it.a||[]).some(a => T.aw[a] >= 2)) s += .5;    // Lieblingsschauspieler
+  const si = seriesInfo(it);
+  if (it.f){
+    if (si.earlierNo) s *= .08;          // Teil 1 nicht gesehen → Fortsetzungen kaum fragen
+    else if (si.earlierOpen) s *= .15;   // erst den früheren Teil fragen
+    else if (si.earlierSeen) s *= 1.6;
+  }
+  return s * (.55 + Math.random() * .9);
+}
+function nextCandidates(n){
+  const T = taste(), inDeck = new Set(deckList.map(x => x.id));
+  // Reihen, nach denen schon gefragt wurde, tauchen hier nicht nochmal auf
+  const all = [...CATALOG, ...POOL.values()].filter(it => !st(it.id) && !inDeck.has(it.id) && !skipped.has(it.id) && !(it.f && S.fAsk?.[it.f]));
+  return all.map(it => [discoverScore(it, T), it]).sort((a,b) => b[0]-a[0]).slice(0, n).map(x => x[1]);
+}
+function fillDeck(){
+  while (deckList.length < 3){
+    const [c] = nextCandidates(1);
+    if (!c) break;
+    deckList.push(c);
+  }
+  renderDeck();
+}
+function cardHTML(it, back){
+  const si = seriesInfo(it);
+  const fr = it.f ? `<span class="tag fr">${it.n ? 'Teil '+it.n+' · ' : ''}${esc(frName(it))}</span>` : '';
+  const pu = knownPoster(it);
+  return `<div class="cardx ${back?'back':''}" data-id="${esc(it.id)}">
+    <div class="bg" ${pu ? `style="background-image:url('${esc(pu)}')"` : ''}></div>
+    <div class="stamp s-seen">Gesehen</div><div class="stamp s-notseen">Nicht gesehen</div>
+    <div class="stamp s-loved">Gefeiert</div><div class="stamp s-later">Merken</div><div class="stamp s-disliked">💩 Nicht gefeiert</div>
+    <div class="cbtns"><button class="cb c-later" data-rate="later" aria-label="Merken" title="Für später merken">${ICON.later}</button></div>
+    <div class="in">
+      <div class="pwrap">${posterSlot(it)}</div>
+      <div class="info">
+        <h2 class="ttl">${esc(it.t)}</h2>
+        <div class="meta">${hype(it) > .4 ? '<span class="tag hot">🔥 Trend</span>' : isNew(it) ? '<span class="tag neu">Neu</span>' : ''}${fr}<span>${esc(it.y||'')}</span><span>·</span><span>${typeName(it)}</span>${(it.g||[]).slice(0,3).map(g=>`<span class="tag">${esc(g)}</span>`).join('')}</div>
+        <div class="cast">${it.a?.length ? 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>' : ''}</div>
+        <div class="plot">${esc(it.p||'')}</div>
+        <div class="cfoot"><button class="more" data-more="${esc(it.id)}">Mehr Infos</button><div class="cprov"></div></div>
+      </div>
+    </div></div>`;
+}
+function topUpDeck(){ while (deckList.length < 3){ const [c] = nextCandidates(1); if (!c) break; deckList.push(c) } }
+function cardDetails(deck){
+  deckList.slice(0,3).forEach(it => details(it).then(d => {
+    const c = deck.querySelector(`.cardx[data-id="${CSS.escape(it.id)}"]`); if (!c) return;
+    if (it.a?.length) c.querySelector('.cast').innerHTML = 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>';
+    if (it.p) c.querySelector('.plot').textContent = it.p;
+    const pv = c.querySelector('.cprov'); if (pv) pv.innerHTML = provMini(d);
+  }).catch(()=>{}));
+}
+/* Nach dem Bewerten: alte Karte raus, hintere Karte wird (ohne Neuaufbau) zur vorderen */
+function advanceDeck(old){
+  const deck = $('#deck');
+  topUpDeck();
+  const front = deck.querySelector('.cardx.back');
+  if (!front || front.dataset.id !== deckList[0]?.id){ old?.remove(); renderDeck(); return }
+  old?.remove();
+  front.classList.remove('back', 'fadein');
+  front.style.transition = 'none'; front.style.transform = ''; front.style.opacity = '';
+  void front.offsetWidth; front.style.transition = '';
+  if (deckList[1]){
+    deck.insertAdjacentHTML('afterbegin', cardHTML(deckList[1], true));
+    deck.querySelector('.cardx.back').classList.add('fadein');
+    fillPosters(deck);
+  }
+  bindDrag(front);
+  cardDetails(deck);
+  updateCount();
+}
+function renderDeck(){
+  const deck = $('#deck');
+  if (!deckList.length){
+    deck.innerHTML = `<div class="empty"><div><h3 class="ttl">Alles durchgeswiped!</h3><p>Such gezielt nach Filmen${S.key?'':' oder hinterlege im Profil einen TMDB-Schlüssel für unendlich viele Titel'}.</p></div></div>`;
+    return;
+  }
+  deck.innerHTML = deckList.slice(0,2).reverse().map((it,i,a) => cardHTML(it, i < a.length-1)).join('');
+  if (riseNext){ riseNext = false; deck.querySelector('.cardx.back')?.classList.add('fadein') }
+  fillPosters(deck);
+  cardDetails(deck);
+  bindDrag(deck.querySelector('.cardx:not(.back)'));
+  updateCount();
+}
+function updateCount(){
+  const n = Object.keys(S.r).length, w = Object.values(S.r).filter(r => WATCH(r.s)).length;
+  $('#undo').disabled = !history.length;
+  const u = $('#unlock'), done = w >= UNLOCK;
+  u.classList.toggle('done', done); u.hidden = done;
+  u.querySelector('i').style.width = Math.min(100, w/UNLOCK*100) + '%';
+  u.querySelector('span').textContent = done ? `„Für dich“ ist bereit – ${w} gesehene Titel` : `Noch ${UNLOCK-w} gesehene Titel bis zu deiner „Für dich“-Seite`;
+}
+/* Kleine, ruhige Effekte beim Bewerten (Feuer, Haken, 💩, Lesezeichen) */
+function burst(btn, s){
+  if (!btn || !['loved','seen','disliked','later'].includes(s)) return;
+  const app = $('#app'), a = app.getBoundingClientRect(), r = (btn.querySelector('svg,.emo') || btn).getBoundingClientRect();
+  const cx = r.left + r.width/2 - a.left, cy = r.top + r.height/2 - a.top;
+  const ring = document.createElement('i'); ring.className = 'fx-ring fx-' + s;
+  ring.style.cssText = `left:${cx}px;top:${cy}px;width:${r.width}px;height:${r.height}px`; app.appendChild(ring);
+  setTimeout(() => ring.remove(), 600);
+  const glyph = {loved:'🔥', seen:'', disliked:'💩', later:''}[s];
+  const n = {loved:5, seen:0, disliked:3, later:0}[s];
+  for (let i = 0; i < n; i++){
+    const p = document.createElement('i'); p.className = 'fx-p'; p.textContent = glyph;
+    const ang = (-90 + (i - (n-1)/2) * 26) * Math.PI/180, d = 34 + Math.random()*22;
+    p.style.cssText = `left:${cx}px;top:${cy}px;--x:${Math.cos(ang)*d}px;--y:${Math.sin(ang)*d}px;--s:${.55 + Math.random()*.35};animation-delay:${i*25}ms`;
+    app.appendChild(p); setTimeout(() => p.remove(), 800);
+  }
+  btn.classList.remove('fx-tap'); void btn.offsetWidth; btn.classList.add('fx-tap');
+}
+function rate(s, viaDrag){
+  const it = deckList[0]; if (!it) return;
+  const el = $('#deck .cardx:not(.back)');
+  burst(s === 'later' ? el?.querySelector('.c-later') : $(`.acts .act[data-s="${s}"]`), s);
+  history.push({id:it.id, prev:st(it.id), it});
+  setStatus(it, s);
+  const fly = {seen:'translate(115%,0) rotate(7deg)', notseen:'translate(-115%,0) rotate(-7deg)', loved:'translate(0,-110%) scale(.96)', disliked:'translate(0,110%) scale(.96)', later:'translate(40%,-60%) scale(.6)'}[s];
+  if (el){
+    el.style.transition = 'transform .42s cubic-bezier(.3,.7,.3,1), opacity .38s ease'; el.style.transform = fly; el.style.opacity = '0';
+    const st2 = el.querySelector('.s-'+s); if (st2 && !viaDrag){ st2.style.transition = 'opacity .2s'; st2.style.opacity = .85 }
+  }
+  const bk = $('#deck .cardx.back');
+  if (bk){ bk.style.transition = 'transform .4s cubic-bezier(.2,.8,.2,1), opacity .4s ease'; bk.style.transform = 'none'; bk.style.opacity = '1' }
+  setTimeout(() => {
+    deckList.shift(); advanceDeck(el);
+    afterRate(it, s);
+  }, viaDrag ? 260 : 320);
+}
+async function afterRate(it, s){
+  if (WATCH(s) || s === 'notseen'){
+    let ms = members(it);
+    if (!ms.length && S.key) { try{ ms = await tmdbCollection(it) }catch{} }
+    const open = ms.filter(m => m.id !== it.id && !st(m.id));
+    if (open.length) franchiseSheet(it, open, s === 'notseen');
+  }
+}
+$('#undo').onclick = () => {
+  const h = history.pop(); if (!h) return;
+  setStatus(h.it, h.prev);
+  deckList = deckList.filter(x => x.id !== h.id); deckList.unshift(h.it);
+  renderDeck();
+};
+$$('.acts .act[data-s]').forEach(b => b.onclick = () => rate(b.dataset.s));
+document.addEventListener('keydown', e => {
+  if (cur !== 'entdecken' || askOpen() || $('#sheet').classList.contains('on') || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+  const m = {ArrowRight:'seen', ArrowLeft:'notseen', ArrowUp:'loved', ArrowDown:'disliked', m:'later', M:'later'}[e.key];
+  if (m){ e.preventDefault(); rate(m) }
+  if (e.key === 'z' && (e.ctrlKey||e.metaKey)) $('#undo').click();
+});
+function bindDrag(el){
+  if (!el) return;
+  let x0, y0, dx = 0, dy = 0, on = false, moved = false;
+  const stamps = s => el.querySelectorAll('.stamp').forEach(n => n.style.opacity = n.classList.contains('s-'+s) ? Math.min(1, Math.max(Math.abs(dx),Math.abs(dy))/110) : 0);
+  const dir = () => Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'seen' : 'notseen') : (dy < 0 ? 'loved' : 'disliked');
+  el.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    on = true; moved = false; x0 = e.clientX; y0 = e.clientY; dx = dy = 0;
+    el.setPointerCapture(e.pointerId); el.style.transition = 'none';
+  });
+  el.addEventListener('pointermove', e => {
+    if (!on) return;
+    dx = e.clientX - x0; dy = e.clientY - y0;
+    if (Math.hypot(dx,dy) > 6) moved = true;
+    el.style.transform = `translate(${dx}px,${dy}px) rotate(${dx/22}deg)`;
+    stamps(dir());
+    const bk = el.parentNode?.querySelector('.cardx.back'), p = Math.min(1, Math.hypot(dx,dy)/140);
+    if (bk){ bk.style.transition = 'none'; bk.style.transform = `scale(${.95+.05*p}) translateY(${10-10*p}px)`; bk.style.opacity = .6+.4*p }
+  });
+  const end = () => {
+    if (!on) return; on = false;
+    const far = Math.max(Math.abs(dx), Math.abs(dy)) > 100;
+    if (far) rate(dir(), true);
+    else {
+      el.style.transition = 'transform .45s cubic-bezier(.2,.9,.25,1.15)'; el.style.transform = ''; stamps('');
+      const bk = el.parentNode?.querySelector('.cardx.back'); if (bk){ bk.style.transition = 'transform .4s ease, opacity .4s'; bk.style.transform = ''; bk.style.opacity = '' }
+      if (!moved) openDetail(deckList[0], el);
+    }
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
+$('#deck').addEventListener('click', e => { const r = e.target.closest('[data-rate]'); if (r) return rate(r.dataset.rate); const b = e.target.closest('[data-more]'); if (b) openDetail(item(b.dataset.more), b.closest('.cardx')) });
+
+/* Reihen-Abfrage */
+/* Ein Titel nach dem anderen: „Kennst du auch …?“ – ein Tipp, fertig. */
+let askQ = null;
+function franchiseSheet(it, open, neg){
+  if (askQ) return;                                    // nie zwei Fragen gleichzeitig
+  S.fAsk = S.fAsk || {};
+  const key = it.f || it.id;
+  if (S.fAsk[key]) return;                             // diese Reihe wurde schon gefragt → nie wieder
+  S.fAsk[key] = Date.now(); save();
+  askQ = {src:it, list:open.slice(), done:0, multi: open.length > 1 || !!neg, neg: !!neg, pick:null, rest:''};
+  $('#ask').hidden = false;
+  $('#ask').classList.toggle('wide', askQ.multi);
+  requestAnimationFrame(() => $('#ask').classList.add('on'));
+  askQ.multi ? showMulti() : showAsk();
+}
+const SEEN3 = [['seen', 'Gesehen'], ['loved', 'Gefeiert'], ['disliked', 'Nicht gefeiert']];
+/* Mehrere offene Teile: ein Fenster, alle auf einmal */
+function showMulti(){
+  const q = askQ; if (!q) return;
+  q.list = q.list.filter(m => !st(m.id));
+  if (!q.list.length) return closeAsk();
+  const src = q.src, n = q.list.length, fn = frName(src) || src.fname || '';
+  if (!q.pick && q.neg){
+    // „nicht gesehen“ → die anderen Teile wahrscheinlich auch nicht
+    $('#askc').innerHTML = `
+      <p class="asub">Du kennst „${esc(src.t)}“ nicht</p>
+      <h3 id="askt">${n > 1 ? 'Die anderen Teile auch nicht?' : `„${esc(q.list[0].t)}“ auch nicht?`}</h3>
+      <p class="ameta">${esc(fn)}${fn ? ' · ' : ''}${n} ${n > 1 ? 'weitere' : 'weiterer'}</p>
+      <div class="fstrip">${q.list.slice(0, 10).map(m => `<div class="fsi">${posterSlot(m)}<small>${m.n ? 'Teil ' + m.n : esc(m.y || '')}</small></div>`).join('')}</div>
+      <div class="fbig one"><button data-all="notseen" class="a-no">${ICON.notseen}<span>Stimmt, ${n > 1 ? 'keinen davon' : 'auch nicht'}</span></button></div>
+      <button id="fpick" class="fpick">Doch, ${n > 1 ? 'manche' : 'den'} – auswählen<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+      <div class="alinks"><button id="flater">Später</button></div>`;
+    fillPosters($('#askc'));
+    $('#askc').querySelectorAll('[data-all]').forEach(b => b.onclick = () => { q.list.forEach(x => setStatus(x, 'notseen')); q.done += q.list.length; closeAsk() });
+    $('#fpick').onclick = () => { q.pick = new Map(); q.rest = 'notseen'; popBox(); showMulti() };
+    $('#flater').onclick = closeAsk;
+    return;
+  }
+  if (!q.pick){
+    $('#askc').innerHTML = `
+      <p class="asub">Du hast „${esc(src.t)}“ ${st(src.id)==='loved'?'gefeiert':'gesehen'}</p>
+      <h3 id="askt">Kennst du die anderen Teile?</h3>
+      <p class="ameta">${esc(fn)}${fn ? ' · ' : ''}${n} weitere</p>
+      <div class="fstrip">${q.list.slice(0, 10).map(m => `<div class="fsi">${posterSlot(m)}<small>${m.n ? 'Teil ' + m.n : esc(m.y || '')}</small></div>`).join('')}</div>
+      <div class="fbig">
+        <button data-all="seen" class="a-seen">${ICON.seen}<span>Alle gesehen</span></button>
+        <button data-all="loved" class="a-loved">${ICON.loved}<span>Alle gefeiert</span></button>
+      </div>
+      <button id="fpick" class="fpick">Nur manche – auswählen<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+      <div class="alinks"><button data-all="notseen">Keinen gesehen</button><button id="flater">Später</button></div>`;
+    fillPosters($('#askc'));
+    $('#askc').querySelectorAll('[data-all]').forEach(b => b.onclick = () => { const s = b.dataset.all; q.list.forEach(x => setStatus(x, s)); q.done += q.list.length; closeAsk() });
+    $('#fpick').onclick = () => { q.pick = new Map(); popBox(); showMulti() };
+    $('#flater').onclick = closeAsk;
+    return;
+  }
+  // Auswahl: jeder Teil eine Zeile, drei Knöpfe; der Rest bekommt eine Sammel-Option
+  $('#askc').innerHTML = `
+    <h3 id="askt">Welche hast du gesehen?</h3>
+    <p class="ameta">Tippe bei jedem Teil an, wie er war.</p>
+    <div class="flist">${q.list.map(m => `
+      <div class="frow" data-id="${esc(m.id)}">
+        <div class="fth">${posterSlot(m, 'fthumb')}</div>
+        <div class="fin2"><b>${esc(m.t)}</b><small>${[m.n ? 'Teil ' + m.n : '', m.y].filter(Boolean).map(esc).join(' · ')}</small></div>
+        <div class="fch">${SEEN3.map(([k, l]) => `<button data-k="${k}" class="c-${k}${q.pick.get(m.id) === k ? ' on' : ''}" aria-label="${l}" title="${l}">${ICON[k]}</button>`).join('')}</div>
+      </div>`).join('')}</div>
+    <div class="frest"><small>Alle anderen</small><div class="fseg3">${[['', 'Offen lassen'], ['notseen', 'Nicht gesehen'], ['later', 'Merken']].map(([k, l]) => `<button data-r="${k}" class="${q.rest === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <button id="fdone" class="btn big">Fertig</button>`;
+  fillPosters($('#askc'));
+  $('#askc').querySelectorAll('.frow').forEach(r => r.querySelectorAll('.fch button').forEach(b => b.onclick = () => {
+    const id = r.dataset.id, k = b.dataset.k;
+    if (q.pick.get(id) === k) q.pick.delete(id); else q.pick.set(id, k);
+    r.querySelectorAll('.fch button').forEach(x => x.classList.toggle('on', q.pick.get(id) === x.dataset.k));
+    r.classList.toggle('set', q.pick.has(id));
+    b.animate([{transform:'scale(.8)'}, {transform:'scale(1.12)'}, {transform:'scale(1)'}], {duration:240, easing:'ease-out'});
+  }));
+  $('#askc').querySelectorAll('.fseg3 button').forEach(b => b.onclick = () => { q.rest = b.dataset.r; $('#askc').querySelectorAll('.fseg3 button').forEach(x => x.classList.toggle('on', x === b)) });
+  $('#fdone').onclick = () => {
+    q.list.forEach(m => { const k = q.pick.get(m.id) || q.rest; if (k){ setStatus(m, k); q.done++ } });
+    closeAsk();
+  };
+}
+function popBox(){ const box = $('#ask .abox'); box.classList.remove('pop'); void box.offsetWidth; box.classList.add('pop') }
+const askOpen = () => !!askQ;
+function closeAsk(){
+  if (!askQ) return;
+  const n = askQ.done; askQ = null;
+  $('#ask').classList.remove('on');
+  setTimeout(() => { if (!askQ){ $('#ask').hidden = true; $('#ask').classList.remove('wide') } }, 200);
+  deckList = deckList.filter(x => !st(x.id));
+  if (cur === 'entdecken') fillDeck(); else refreshView();
+}
+function showAsk(){
+  const q = askQ; if (!q) return;
+  q.list = q.list.filter(m => !st(m.id));
+  const m = q.list[0];
+  if (!m) return closeAsk();
+  const rest = q.list.length, src = q.src;
+  const meta = [m.n ? 'Teil ' + m.n : '', m.y, typeName(m)].filter(Boolean).map(esc).join(' · ');
+  $('#askc').innerHTML = `
+    <div class="aposter">${posterSlot(m)}</div>
+    <p class="asub">Du hast „${esc(src.t)}“ ${st(src.id)==='loved'?'gefeiert':'gesehen'}</p>
+    <h3 id="askt">Kennst du auch „${esc(m.t)}“?</h3>
+    <p class="ameta">${meta}</p>
+    <div class="abtns">
+      <button data-s="notseen" class="a-no">${ICON.notseen}Nein</button>
+      <button data-s="seen" class="a-seen">${ICON.seen}Gesehen</button>
+      <button data-s="disliked" class="a-dis">${ICON.disliked}Nicht gefeiert</button>
+      <button data-s="loved" class="a-loved">${ICON.loved}Gefeiert</button>
+    </div>
+    <div class="alinks">
+      ${rest >= 3 ? `<button id="aall">Alle ${rest} gesehen</button>` : ''}
+      <button id="askip">Später</button>
+    </div>
+    ${rest > 1 ? `<p class="arest">danach noch ${rest-1}</p>` : ''}`;
+  fillPosters($('#askc'));
+  $('#askc').querySelectorAll('.abtns button').forEach(b => b.onclick = () => answerAsk(b.dataset.s));
+  $('#askip').onclick = closeAsk;
+  const all = $('#aall'); if (all) all.onclick = () => { q.list.forEach(x => setStatus(x, 'seen')); q.done += q.list.length; closeAsk() };
+}
+function answerAsk(s){
+  const q = askQ; if (!q) return;
+  const m = q.list.shift(); if (!m) return;
+  setStatus(m, s); q.done++;
+  // Teil nicht gesehen → spätere Teile (nach dem gesehenen) gar nicht erst fragen
+  if (s === 'notseen' && m.n) q.list = q.list.filter(x => !(x.n && x.n > m.n && x.n > (q.src.n || 0)));
+  const box = $('#ask .abox');
+  box.classList.remove('pop'); void box.offsetWidth; box.classList.add('pop');
+  showAsk();
+}
+$('#ask').addEventListener('click', e => { if (e.target.id === 'ask') closeAsk() });
+document.addEventListener('keydown', e => {
+  if (!askQ) return;
+  const m = {ArrowRight:'seen', ArrowLeft:'notseen', ArrowUp:'loved', ArrowDown:'disliked'}[e.key];
+  if (m && !askQ.multi){ e.preventDefault(); e.stopImmediatePropagation(); answerAsk(m) }
+  if (e.key === 'Escape') closeAsk();
+}, true);
+
+/* ---------- Für dich ---------- */
+let recs = []; const fySeen = new Set();
+function buildRecs(){
+  const T = taste();
+  const watched = Object.entries(S.r).filter(([,r]) => r.s==='seen'||r.s==='loved').map(([id,r]) => ({it:item(id), s:r.s})).filter(x => x.it);
+  const pool = new Map([...CATALOG, ...POOL.values(), ...Object.values(S.items)].map(i => [i.id, i]));
+  const out = [];
+  for (const it of pool.values()){
+    const s0 = st(it.id);
+    if (['seen','loved','disliked','later','dismissed'].includes(s0)) continue;
+    let score = affinity(it, T) * 3, reason = '';
+    const acts = (it.a||[]).filter(a => T.aw[a]);
+    score += acts.reduce((s,a) => s + T.aw[a], 0) * .6;
+    const si = seriesInfo(it);
+    if (it.f){
+      if (si.earlierNo) score -= 4;
+      else if (si.earlierOpen) score -= 2.5;
+      else if (si.prevSeen){ score += si.anyLoved ? 6 : 4; reason = (it.n ? 'Nächster Teil: ' : 'Aus der Welt von ') + frName(it) }
+    }
+    if (it.recFrom?.length){ score += 2 + it.recFrom.length; if (!reason) reason = `Weil du „${item(it.recFrom[0])?.t}“ ${st(it.recFrom[0])==='loved'?'gefeiert':'gesehen'} hast` }
+    if (s0 === 'notseen') score -= .6;
+    if (it.y > new Date().getFullYear()) continue;
+    score += popW(it) * 1.2 + (isNew(it) ? .6 : 0) + hype(it) * 2;
+    if (!reason && hype(it) > .55) reason = '🔥 Gerade überall angesagt';
+    if (!reason){
+      let best = null, bs = 0;
+      for (const w of watched){
+        const o = (w.it.g||[]).filter(g => (it.g||[]).includes(g)).length + (w.it.a||[]).filter(a => (it.a||[]).includes(a)).length*1.5 + (w.s==='loved'?.8:0);
+        if (o > bs){ bs = o; best = w }
+      }
+      if (acts.length && best && !(best.it.a||[]).includes(acts[0])) reason = `Mit ${acts[0]}`;
+      else if (best) reason = `Weil du „${best.it.t}“ ${best.s==='loved'?'gefeiert':'gesehen'} hast`;
+    }
+    out.push({it, score: score + Math.random()*.4, reason});
+  }
+  // beim Neuladen: schon gezeigte Titel nach hinten, etwas Zufall für frische Mischung
+  out.forEach(r => { if (fySeen.has(r.it.id)) r.score -= 1000; r.score *= .85 + Math.random() * .3 });
+  recs = out.sort((a,b) => b.score - a.score).slice(0, 40);
+  dirty = false;
+}
+async function tmdbRecs(){
+  if (!S.key) return;
+  const src = Object.entries(S.r).filter(([,r]) => r.s==='loved'||r.s==='seen').sort((a,b) => (b[1].s==='loved')-(a[1].s==='loved') || b[1].at-a[1].at).slice(0,6);
+  let added = 0;
+  await Promise.all(src.map(async ([id]) => {
+    const it = item(id); if (!it) return;
+    try{
+      const key = 'r:'+id;
+      let list = TM[key]?.at > Date.now()-3*864e5 ? TM[key].list : null;
+      if (!list){
+        const tid = await tmdbId(it); if (!tid) return;
+        const j = await tmdb(`/${it.k==='tv'?'tv':'movie'}/${tid}/recommendations`);
+        list = (j.results||[]).slice(0,12).map(x => fromTmdb(x, it.k)).filter(x => x && x.poster);
+        TM[key] = {at:Date.now(), list}; saveTM();
+      }
+      for (const x of list){
+        if (dupOfCatalog(x)) continue;
+        const ex = item(x.id) || (POOL.set(x.id, {...x, recFrom:[]}), POOL.get(x.id));
+        ex.recFrom = [...new Set([...(ex.recFrom||[]), id])]; added++;
+      }
+    }catch{}
+  }));
+  if (added){ dirty = true; if (cur === 'fuerdich') renderFY(true) }
+}
+function fyCard(r){
+  const it = r.it, s = st(it.id);
+  const fr = it.f ? `<span class="tag fr">${it.n?'Teil '+it.n+' · ':''}${esc(frName(it))}</span>` : '';
+  return `<div class="fyc" data-id="${esc(it.id)}"><div class="bg"></div>
+    <div class="in">
+      ${r.reason ? `<span class="reason">${esc(r.reason)}</span>` : ''}
+      <div class="pwrap">${posterSlot(it)}</div>
+      <div class="info">
+        <h2 class="ttl">${esc(it.t)}</h2>
+        <div class="meta">${hype(it) > .4 ? '<span class="tag hot">🔥 Trend</span>' : isNew(it) ? '<span class="tag neu">Neu</span>' : ''}${fr}<span>${esc(it.y||'')}</span><span>·</span><span>${typeName(it)}</span>${(it.g||[]).slice(0,3).map(g=>`<span class="tag">${esc(g)}</span>`).join('')}</div>
+        <div class="cast">${it.a?.length ? 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>' : ''}</div>
+        <div class="plot">${esc(it.p||'')}</div>
+        <div class="provslot"></div>
+        <button class="more" data-more="${esc(it.id)}">Mehr Infos</button>
+      </div>
+    </div>
+    <div class="side">
+      ${['loved','seen','disliked','later','dismissed'].map(k => `<button class="b-${k} ${s===k?'on':''}" data-s="${k}">${ICON[k]}<span>${{loved:'Gefeiert',seen:'Gesehen',disliked:'Meh',later:'Merken',dismissed:'Nö'}[k]}</span></button>`).join('')}
+    </div></div>`;
+}
+let fyObs;
+function renderFY(keepPos){
+  const box = $('#fy');
+  $('#fywl b').textContent = Object.values(S.r).filter(r => r.s === 'later').length || '';
+  const w = Object.values(S.r).filter(r => WATCH(r.s)).length;
+  if (w < UNLOCK){
+    box.innerHTML = `<div class="lock"><div class="ring">${w}/${UNLOCK}</div><h3>Erst ein bisschen swipen</h3><p>Markiere mindestens ${UNLOCK} Filme oder Serien als gesehen, dann wissen wir, was dir gefällt.</p><a class="btn" href="#entdecken" style="display:grid;place-items:center;text-decoration:none">Zum Entdecken</a></div>`;
+    return;
+  }
+  const top = box.scrollTop;
+  if (dirty || !recs.length) buildRecs();
+  box.innerHTML = recs.length ? recs.map(fyCard).join('') : `<div class="lock"><h3>Keine Empfehlungen übrig</h3><p>Du hast alles gesehen! Füge über die Suche mehr hinzu.</p></div>`;
+  if (keepPos) box.scrollTop = top;
+  fyObs?.disconnect();
+  fyObs = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    const el = e.target; fyObs.unobserve(el);
+    fillPosters(el);
+    const it = item(el.dataset.id);
+    const wl = `<div class="prov"><a href="https://www.justwatch.com/de/Suche?q=${encodeURIComponent(it.t)}" target="_blank" rel="noopener">Wo läuft das?</a></div>`;
+    el.querySelector('.provslot').innerHTML = wl;
+    details(it).then(d => {
+      el.querySelector('.provslot').innerHTML = provHTML(d) || wl;
+      if (it.a?.length) el.querySelector('.cast').innerHTML = 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>';
+      if (it.p) el.querySelector('.plot').textContent = it.p;
+    }).catch(() => {});
+  }), {root:box, rootMargin:'100% 0px'});
+  box.querySelectorAll('.fyc').forEach(c => fyObs.observe(c));
+}
+$('#fy').addEventListener('click', e => {
+  const m = e.target.closest('[data-more]'); if (m) return openDetail(item(m.dataset.more), m.closest('.fyc'));
+  const b = e.target.closest('.side button'); if (!b) return;
+  const card = b.closest('.fyc'), it = item(card.dataset.id), s = b.dataset.s;
+  const now = st(it.id) === s ? null : s;
+  setStatus(it, now); dirty = false;
+  card.querySelectorAll('.side button').forEach(x => x.classList.toggle('on', x.dataset.s === now));
+  if (now){
+    burst(b, now);
+    const next = card.nextElementSibling;
+    if (next) setTimeout(() => next.scrollIntoView({behavior:'smooth'}), 350);
+    if (WATCH(now)) afterRate(it, now);
+  }
+  dirty = true;   // beim nächsten Öffnen neu berechnen
+});
+
+/* ---------- Suche ---------- */
+let qTok = 0, qTimer;
+$('#q').addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => search(e.target.value), 300) });
+function resRow(it){
+  const s = st(it.id);
+  return `<div class="res" data-id="${esc(it.id)}">${posterSlot(it,'th')}
+    <div class="rt" data-open><b>${esc(it.t)}</b><small>${esc(it.y||'')} · ${typeName(it)}${it.a?.length?' · '+esc(it.a.slice(0,2).join(', ')):''}</small></div>
+    <div class="qb">${['seen','loved','disliked','later'].map(k => `<button class="q-${k} ${s===k?'on':''}" data-s="${k}" aria-label="${LABEL[k]}" title="${LABEL[k]}">${ICON[k]}</button>`).join('')}</div></div>`;
+}
+/* ---------- Filter ---------- */
+const GENRES = ['Action','Abenteuer','Animation','Komödie','Krimi','Drama','Thriller','Horror','Sci-Fi','Fantasy','Superhelden','Romantik','Familie','Mystery','Krieg','Western','Musical','Doku'];
+const YEARS = [['neu','Neu'],['2020','2020er'],['2010','2010er'],['2000','2000er'],['1990','90er'],['1980','80er'],['alt','Älter']];
+const F = {k:'', g:[], yr:'', actor:'', dir:'', sort:'pop'};
+const fCount = () => (F.k?1:0) + F.g.length + (F.yr?1:0) + (F.actor?1:0) + (F.dir?1:0) + (F.sort!=='pop'?1:0);
+const fActive = () => fCount() > 0;
+const yrOk = y => { if (!F.yr) return true; if (!y) return false; const now = new Date().getFullYear();
+  if (F.yr === 'neu') return y >= now - 1; if (F.yr === 'alt') return y < 1980; return y >= +F.yr && y < +F.yr + 10 };
+const fMatch = it => it && (!F.k || it.k === F.k) && F.g.every(g => (it.g||[]).includes(g)) && yrOk(it.y) && !(it.y > new Date().getFullYear());
+function renderFChips(){
+  const c = [];
+  if (F.k) c.push(['k', F.k === 'tv' ? 'Serien' : 'Filme']);
+  F.g.forEach(g => c.push(['g:'+g, g]));
+  if (F.yr) c.push(['yr', YEARS.find(y => y[0] === F.yr)[1]]);
+  if (F.actor) c.push(['actor', 'Mit ' + F.actor]);
+  if (F.dir) c.push(['dir', 'Regie: ' + F.dir]);
+  if (F.sort !== 'pop') c.push(['sort', 'Neueste zuerst']);
+  $('#fchips').innerHTML = c.map(([k,l]) => `<button data-x="${esc(k)}">${esc(l)}<i>×</i></button>`).join('');
+  $('#fbtn').classList.toggle('on', c.length > 0);
+  $('#fbtn b').textContent = c.length || '';
+}
+$('#fchips').onclick = e => {
+  const b = e.target.closest('[data-x]'); if (!b) return;
+  const k = b.dataset.x;
+  if (k.startsWith('g:')) F.g = F.g.filter(g => g !== k.slice(2)); else F[k] = k === 'sort' ? 'pop' : '';
+  renderFChips(); search($('#q').value);
+};
+$('#fbtn').onclick = () => {
+  const T = {...F, g:[...F.g]};
+  const seg = (name, opts, val) => `<div class="fseg" data-f="${name}">${opts.map(([v,l]) => `<button data-v="${v}" class="${val===v?'on':''}">${l}</button>`).join('')}</div>`;
+  const draw = () => `<h3>Filter</h3>
+    <h5>Was?</h5>${seg('k', [['','Alles'],['movie','Filme'],['tv','Serien']], T.k)}
+    <h5>Genre</h5><div class="fgen">${GENRES.map(g => `<button data-g="${g}" class="${T.g.includes(g)?'on':''}">${g}</button>`).join('')}</div>
+    <h5>Erschienen</h5><div class="fgen" data-f="yr">${YEARS.map(([v,l]) => `<button data-v="${v}" class="${T.yr===v?'on':''}">${l}</button>`).join('')}</div>
+    <h5>Schauspieler:in</h5><input class="fin" id="fact" placeholder="z. B. Leonardo DiCaprio" value="${esc(T.actor)}" autocomplete="off">
+    <h5>Regie</h5><input class="fin" id="fdir" placeholder="z. B. Christopher Nolan" value="${esc(T.dir)}" autocomplete="off">
+    <h5>Sortieren</h5>${seg('sort', [['pop','Beliebteste'],['new','Neueste']], T.sort)}
+    <div class="dlgb"><button class="btn ghost" id="freset">Zurücksetzen</button><button class="btn" id="fok">Anzeigen</button></div>`;
+  openSheet(draw());
+  const sc = $('#sheetc');
+  sc.onclick = e => {
+    const g = e.target.closest('[data-g]');
+    if (g){ const i = T.g.indexOf(g.dataset.g); i < 0 ? T.g.push(g.dataset.g) : T.g.splice(i,1); g.classList.toggle('on'); return }
+    const v = e.target.closest('[data-v]');
+    if (v){ const f = v.parentNode.dataset.f; T[f] = (f === 'yr' && T.yr === v.dataset.v) ? '' : v.dataset.v; v.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === v && T[f] === x.dataset.v)); return }
+    if (e.target.id === 'freset'){ Object.assign(T, {k:'', g:[], yr:'', actor:'', dir:'', sort:'pop'}); sc.innerHTML = draw(); return }
+    if (e.target.id === 'fok'){
+      T.actor = $('#fact').value.trim(); T.dir = $('#fdir').value.trim();
+      Object.assign(F, T); closeSheet(); renderFChips(); search($('#q').value);
+    }
+  };
+};
+/* Personen über Wikidata: alle Filme/Serien mit einer Schauspielerin oder von einem Regisseur */
+const PERSON = {};
+async function wdPerson(name){
+  const key = norm(name); if (PERSON[key]) return PERSON[key];
+  const j = await (await fetch(`${WD}/w/api.php?action=wbsearchentities&search=${encodeURIComponent(name)}&language=de&uselang=de&type=item&limit=7&format=json&origin=*`)).json();
+  const c = j.search || [];
+  const hit = c.find(x => /schauspiel|regisseur|filmemacher|actor|actress|director|filmmaker|comedian|komiker|rapper|sänger|singer|produzent|drehbuch/i.test(x.description||'')) || c[0];
+  return PERSON[key] = hit ? {id:hit.id, label:hit.label} : null;
+}
+async function wdByPerson(pid, prop){
+  const key = prop + pid; if (PERSON[key]) return PERSON[key];
+  const retry = async f => { try{ return await f() }catch{ await new Promise(r => setTimeout(r, 1500)); return f() } };
+  const rows = await retry(() => sparql(`SELECT ?item (MAX(?sl0) AS ?sl) WHERE { ?item wdt:${prop} wd:${pid}; wdt:P31 ?c; wikibase:sitelinks ?sl0. VALUES ?c { ${FILM_CLS} ${TV_CLS} } } GROUP BY ?item ORDER BY DESC(?sl) LIMIT 120`));
+  const ids = rows.map(b => b.item.value.split('/').pop());
+  const need = ids.filter(i => !item('wd:' + i)), recs = new Map();
+  for (let i = 0; i < need.length; i += 80){
+    const r = await retry(() => wdHydrate(need.slice(i, i + 80)));
+    addPool(r); r.forEach(x => recs.set(x.id, x));
+  }
+  // Filme, die schon im Katalog stehen, unter ihrer Katalog-ID nehmen
+  const catFor = r => { if (!r) return null; const x = fromWd(r);
+    return CATALOG.find(c => c.k === x.k && Math.abs((c.y||0) - (x.y||0)) <= 1 && ((c.w && x.w && norm(c.w) === norm(x.w)) || norm(c.o) === norm(x.o) || norm(c.t) === norm(x.t))) };
+  return PERSON[key] = ids.map(i => item('wd:' + i) || catFor(recs.get('wd:' + i))).filter(Boolean);
+}
+async function filterSearch(q){
+  const tok = qTok, box = $('#results'), nq = norm(q);
+  const tmatch = it => !nq || norm(it.t).includes(nq) || norm(it.o).includes(nq) || (it.f && norm(frName(it)).includes(nq));
+  const sortF = a => a.sort((x,y) => F.sort === 'new' ? (y.y||0) - (x.y||0) || (y.pop??120) - (x.pop??120) : (y.pop??120) - (x.pop??120));
+  let base, head = 'Ergebnisse';
+  const person = F.actor || F.dir;
+  if (person){
+    box.innerHTML = '<p class="muted">Suche Filme …</p>';
+    try{
+      const lists = [];
+      for (const [name, prop] of [[F.actor,'P161'],[F.dir,'P57']]){
+        if (!name) continue;
+        const p = await wdPerson(name);
+        if (!p){ lists.push([]); continue }
+        const l = await wdByPerson(p.id, prop);
+        lists.push(l);
+        head = (F.actor && F.dir) ? 'Ergebnisse' : (prop === 'P161' ? `Mit ${p.label}` : `Regie: ${p.label}`);
+      }
+      const ids = lists.reduce((acc, l) => acc ? acc.filter(x => l.some(y => y.id === x.id)) : l, null) || [];
+      // Katalog-Duplikate: Katalog-Version bevorzugen
+      base = ids;
+    }catch{ if (tok === qTok) box.innerHTML = '<p class="muted">Wikidata antwortet gerade nicht. Versuch es gleich nochmal.</p>'; return }
+  } else {
+    base = [...CATALOG, ...Object.values(S.items).map(x => item(x.id)), ...POOL.values()];
+  }
+  if (tok !== qTok) return;
+  const res = sortF([...new Map(base.filter(it => fMatch(it) && tmatch(it)).map(i => [i.id, i])).values()]).slice(0, 60);
+  box.innerHTML = res.length ? `<div class="sec">${esc(head)} · ${res.length}${res.length === 60 ? '+' : ''}</div>${res.map(resRow).join('')}` : '<p class="muted">Nichts gefunden. Lockere den Filter ein bisschen.</p>';
+  fillPosters(box);
+}
+async function search(q){
+  const tok = ++qTok, box = $('#results'), nq = norm(q);
+  const REM = new Map();
+  if (fActive()) return filterSearch(q);
+  if (!nq){ renderSearchHome(); return }
+  const local = [...CATALOG, ...Object.values(S.items).map(x => item(x.id)), ...POOL.values()].filter(it => it && (norm(it.t).includes(nq) || norm(it.o).includes(nq) || (it.a||[]).some(a => norm(a).includes(nq)) || (it.f && norm(frName(it)).includes(nq))));
+  const uniq = [...new Map(local.map(i => [i.id,i])).values()]
+    .sort((a,b) => (norm(b.t).startsWith(nq) - norm(a.t).startsWith(nq)) || ((b.pop ?? 120) - (a.pop ?? 120))).slice(0, 20);
+  const draw = (remote, loading) => {
+    box.innerHTML = (uniq.length ? `<div class="sec">Treffer</div>${uniq.map(resRow).join('')}` : '') +
+      (remote.length ? `<div class="sec">Mehr aus Wikidata</div>${remote.map(resRow).join('')}` : '') +
+      (loading ? '<p class="muted">Suche online …</p>' : (!uniq.length && !remote.length ? '<p class="muted">Nichts gefunden. Probier den Originaltitel.</p>' : ''));
+    fillPosters(box);
+  };
+  draw([], q.length > 1);
+  if (q.length < 2) return;
+  let remote = [];
+  try{
+    if (S.key){
+      const j = await tmdb('/search/multi', {query:q, include_adult:false});
+      remote = (j.results||[]).map(x => fromTmdb(x)).filter(x => x && !dupOfCatalog(x)).slice(0, 15);
+    } else {
+      remote = await wdSearch(q);
+    }
+  }catch{}
+  if (tok !== qTok) return;
+  remote.forEach(x => { if (!item(x.id)) POOL.set(x.id, x) });
+  const shown = new Set(uniq.map(i => i.id));
+  remote = remote.map(x => item(x.id)).filter(x => x && !shown.has(x.id));
+  draw(remote, false);
+}
+function renderSearchHome(){
+  const recent = Object.entries(S.r).filter(([,r]) => r.s !== 'notseen' && r.s !== 'dismissed').sort((a,b) => b[1].at - a[1].at).slice(0, 8).map(([id]) => item(id)).filter(Boolean);
+  $('#results').innerHTML = recent.length ? `<div class="sec">Zuletzt bewertet</div>${recent.map(resRow).join('')}` : '<p class="muted">Dir fällt ein Film ein? Einfach eintippen und direkt als gesehen, gefeiert oder gemerkt markieren.</p>';
+  fillPosters($('#results'));
+}
+$('#results').addEventListener('click', e => {
+  const row = e.target.closest('.res'); if (!row) return;
+  const it = item(row.dataset.id);
+  const b = e.target.closest('.qb button');
+  if (!b) return openDetail(it, row.querySelector('img,.ph'));
+  const now = st(it.id) === b.dataset.s ? null : b.dataset.s;
+  setStatus(it, now);
+  row.querySelectorAll('.qb button').forEach(x => x.classList.toggle('on', x.dataset.s === now));
+  if (now) { burst(b, now); afterRate(it, now) }
+});
+
+/* ---------- Detail ---------- */
+const SICON = k => ICON[k];
+let detIt = null, detFrom = null;
+async function openDetail(it, from){
+  if (!it) return;
+  detIt = it; detFrom = from && from.isConnected ? from : null;
+  let edit = false, full = false, dd = null;
+  const draw = () => {
+    const s = st(it.id), d = dd;
+    const opts = ['seen','loved','disliked','later','notseen'];
+    const rateRow = `<div class="drate">${opts.map(k => `<button class="r-${k} ${s===k?'on':''}" data-s="${k}">${SICON(k)}<small>${{seen:'Gesehen',loved:'Gefeiert',disliked:'Meh',later:'Merken',notseen:'Nicht gesehen'}[k]}</small></button>`).join('')}</div>`;
+    const status = s && !edit
+      ? `<div class="dstat"><span class="spill s-${s}">${SICON(s)}${LABEL[s]}</span><button class="chg" data-edit>Ändern</button></div>`
+      : rateRow + (s ? `<button class="lnk dclr" data-s="">Bewertung entfernen</button>` : '');
+    const ms = it.f ? members(it).filter(m => m.id !== it.id).sort((x,y) => (x.n||99)-(y.n||99) || (x.y||0)-(y.y||0)).slice(0, 12) : [];
+    const ini = n => n.split(/\s+/).map(w => w[0]).slice(0,2).join('');
+    const facts = [['Jahr', it.y], ['Typ', typeName(it)], it.f ? ['Reihe', frName(it) + (it.n ? ' · Teil ' + it.n : '')] : null, it.o && it.o !== it.t ? ['Original', it.o] : null].filter(x => x && x[1]);
+    return `<button class="dx" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <div class="dhero" data-drag>
+        <div class="dhbg"></div><div class="dhimg">${posterSlot(it)}</div>
+        <div class="dhtxt">
+          <div class="dkick">${isNew(it)?'<span class="tag neu">Neu</span>':''}${esc(typeName(it))} · ${esc(it.y||'')}${(it.g||[]).length ? ' · ' + it.g.slice(0,2).map(esc).join(', ') : ''}</div>
+          <h3 id="dett">${esc(it.t)}</h3>
+          ${status}
+        </div>
+      </div>
+      <div class="dmid">
+        <p class="dplot ${full?'full':''}" data-plot>${esc(it.p || 'Keine Beschreibung verfügbar.')}</p>
+        ${it.a?.length ? `<h4>Besetzung</h4><div class="dcast">${(d?.castFull?.length ? d.castFull : it.a.slice(0,8).map(n => ({n}))).slice(0,10).map(c => `<div><i data-actor="${esc(c.n)}" ${c.img ? `style="background-image:url('${esc(c.img)}')" class="ph-on"` : `style="background-color:hsl(${hue(c.n)} 35% 28%)"`}>${c.img ? '' : esc(ini(c.n))}</i><span>${esc(c.n)}</span>${c.r ? `<small>${esc(c.r)}</small>` : ''}</div>`).join('')}</div>` : ''}
+        ${ms.length ? `<h4>Aus der Reihe</h4><div class="drow">${ms.map(m => `<button class="dri" data-open="${esc(m.id)}">${posterSlot(m,'th')}<span>${esc(m.t)}</span>${st(m.id) ? `<em class="gs s-${st(m.id)}">${SICON(st(m.id))}</em>` : ''}</button>`).join('')}</div>` : ''}
+        <h4>Infos</h4>
+        <div class="dfacts">${facts.map(([k,v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('')}</div>
+        ${provHTML(d) ? `<h4>Streaming</h4>${provHTML(d)}` : ''}
+        <a class="jw" href="https://www.justwatch.com/de/Suche?q=${encodeURIComponent(it.t)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>Wo läuft das?</a>
+      </div>`;
+  };
+  const box = $('#detc');
+  const paint = () => {
+    box.innerHTML = draw(); fillPosters(box); fillActors(box); setupHero(box);
+    poster(it).then(u => { const bg = box.querySelector('[data-bg]'); if (u && bg) bg.style.backgroundImage = `url("${u}")` });
+    const pl = box.querySelector('[data-plot]');
+    if (pl && !full && pl.scrollHeight <= pl.clientHeight + 2) pl.classList.add('short');
+  };
+  box.onclick = e => {
+    if (e.target.closest('[data-close]')) return closeDetail();
+    if (e.target.closest('[data-edit]')){ edit = true; return paint() }
+    const o = e.target.closest('[data-open]'); if (o) return openDetail(item(o.dataset.open));
+    if (e.target.closest('[data-plot]')){ full = !full; e.target.closest('[data-plot]').classList.toggle('full', full); return }
+    const b = e.target.closest('[data-s]'); if (!b) return;
+    const now = b.dataset.s || null;
+    const next = st(it.id) === now ? null : now;
+    setStatus(it, next);
+    deckList = deckList.filter(x => !st(x.id)); if (cur === 'entdecken') fillDeck();
+    closeDetail(); refreshView();
+    if (next) afterRate(it, next);
+  };
+  paint();
+  const det = $('#det'), dbox = $('#det .dbox');
+  dbox.scrollTop = 0;
+  det.hidden = false; det.classList.remove('closing');
+  const clip = clipOf(detFrom);
+  det.classList.toggle('grow', !!clip);
+  if (clip){
+    dbox.style.transition = 'none'; dbox.style.clipPath = clip; void dbox.offsetWidth;
+    dbox.style.transition = ''; void dbox.offsetWidth;
+    det.classList.add('on'); dbox.style.clipPath = 'inset(0px 0px 0px 0px round 0px)';
+  } else { void det.offsetWidth; det.classList.add('on') }
+  // Schauspieler, deutscher Plot (und mit TMDB: Anbieter) nachladen
+  try{
+    dd = await details(it).catch(() => null);
+    if (detIt === it && $('#det').classList.contains('on')) paint();
+  }catch{}
+}
+/* Großes Poster oben: scharfe Bilder füllen alles, kleine Bilder schweben scharf über einer unscharfen Version
+   (statt sie hochzuskalieren und matschig zu machen) */
+function setupHero(box){
+  const hero = box.querySelector('.dhero'), wrap = box.querySelector('.dhimg'); if (!hero || !wrap) return;
+  const go = () => {
+    const img = wrap.querySelector('img.poster'); if (!img) return false;
+    const apply = () => {
+      const bg = hero.querySelector('.dhbg'); if (bg) bg.style.backgroundImage = `url("${img.currentSrc || img.src}")`;
+      hero.classList.toggle('hq', img.naturalWidth >= 600);
+      hero.classList.add('ready');
+    };
+    if (img.complete && img.naturalWidth) apply(); else img.addEventListener('load', apply, {once:true});
+    return true;
+  };
+  if (!go()){ const mo = new MutationObserver(() => { if (go()) mo.disconnect() }); mo.observe(wrap, {childList:true, subtree:true}) }
+}
+/* Fotos der Schauspieler: Wikipedia-Bild (ohne Schlüssel), mit TMDB aus deren Datenbank */
+const PEOPLE = store.get('fs_people', {});
+async function actorImg(name){
+  if (name in PEOPLE) return PEOPLE[name];
+  let u = null;
+  for (const base of ['https://de.wikipedia.org', 'https://en.wikipedia.org']){
+    try{
+      const r = await fetch(base + '/api/rest_v1/page/summary/' + encodeURIComponent(name.replace(/ /g,'_')));
+      if (!r.ok) continue;
+      const j = await r.json();
+      if (j.type === 'disambiguation') continue;
+      if (!/schauspiel|actor|actress|regisseur|director|comedian|musiker|rapper|sänger|singer|moderator|model|synchron|voice/i.test((j.description||'') + ' ' + (j.extract||'').slice(0,200))) continue;
+      u = j.thumbnail?.source || null; if (u) break;
+    }catch{}
+  }
+  PEOPLE[name] = u; store.set('fs_people', PEOPLE);
+  return u;
+}
+function fillActors(root){
+  root.querySelectorAll('i[data-actor]:not(.ph-on)').forEach(el => actorImg(el.dataset.actor).then(u => {
+    if (!u) return;
+    const img = new Image(); img.onload = () => { el.style.backgroundImage = `url("${u}")`; el.textContent = ''; el.classList.add('ph-on') }; img.src = u;
+  }));
+}
+/* Ausschnitt der Ursprungs-Karte (für das „Aufziehen“) */
+function clipOf(el){
+  if (!el || !el.isConnected) return null;
+  const a = $('#det').getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (!r.width || r.bottom < a.top || r.top > a.bottom) return null;
+  const rad = parseFloat(getComputedStyle(el).borderRadius) || 16;
+  return `inset(${Math.max(0, r.top - a.top)}px ${Math.max(0, a.right - r.right)}px ${Math.max(0, a.bottom - r.bottom)}px ${Math.max(0, r.left - a.left)}px round ${rad}px)`;
+}
+function closeDetail(){
+  detIt = null;
+  const d = $('#det'), dbox = $('#det .dbox');
+  d.classList.add('closing');
+  d.classList.remove('on');
+  setTimeout(() => { if (!detIt){ d.hidden = true; d.classList.remove('grow','closing'); dbox.style.clipPath = ''; dbox.style.transform = '' } }, 360);
+}
+$('#det').addEventListener('click', e => { if (e.target.id === 'det') closeDetail() });
+/* Nach unten ziehen zum Schließen (wie iOS) */
+{
+  const box = $('#det .dbox'); let y0 = null, dy = 0;
+  box.addEventListener('pointerdown', e => { if (box.scrollTop > 0 || e.target.closest('button,a')) return; y0 = e.clientY; dy = 0 });
+  box.addEventListener('pointermove', e => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); if (dy > 4){ box.style.transition = 'none'; box.style.transform = `translateY(${dy}px)` } });
+  const up = () => { if (y0 === null) return; y0 = null; box.style.transition = ''; box.style.transform = ''; if (dy > 110) closeDetail() };
+  box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+}
+function openSheet(html){ restoreSet(); $('#sheetc').innerHTML = html; fillPosters($('#sheetc')); $('#sheet').classList.add('on'); $('#scrim').classList.add('on'); $('#sheet').scrollTop = 0 }
+function closeSheet(){ $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); setTimeout(() => { if (!$('#sheet').classList.contains('on')) restoreSet() }, 260) }
+$('#scrim').onclick = closeSheet;
+document.addEventListener('keydown', e => { if (e.key === 'Escape'){ closeSheet(); if (detIt) closeDetail() } });
+
+/* ---------- Profil ---------- */
+let listTab = 'loved', listPicked = false;
+function renderProfile(){
+  const p = S.profile;
+  $('#pname').value = p.name || '';
+  $('#avinit').textContent = (p.name || '?').trim().charAt(0).toUpperCase() || '?';
+  $('#avwrap').classList.toggle('has', !!p.avatar);
+  if (p.avatar) $('#avimg').src = p.avatar;
+  const R = Object.entries(S.r);
+  const c = s => R.filter(([,r]) => r.s === s).length;
+  const w = R.filter(([,r]) => r.s==='seen'||r.s==='loved').map(([id]) => item(id)).filter(Boolean);
+  const wAll = R.filter(([,r]) => WATCH(r.s)).map(([id]) => item(id)).filter(Boolean);
+  $('#stats').innerHTML = [[wAll.length,'gesehen'],[c('loved'),'gefeiert'],[wAll.filter(i=>i.k==='tv').length,'Serien'],[c('later'),'gemerkt']].map(([n,l]) => `<div><b>${n}</b>${l}</div>`).join('');
+  const mine = PROVIDERS.filter(x => p.subs.includes(x.id));
+  $('#subs').innerHTML = mine.length ? mine.map(x => `<span class="sub on"><i style="background:${x.c}"></i>${esc(x.n)}</span>`).join('') : '<span class="hint">tippe auf den Stift</span>';
+  const gc = {};
+  w.forEach(i => (i.g||[]).forEach(g => gc[g] = (gc[g]||0) + (st(i.id)==='loved'?2:1)));
+  const top = Object.entries(gc).sort((a,b) => b[1]-a[1]).slice(0,5);
+  $('#genres').innerHTML = top.length ? top.map(([g,n],i) => `<span class="gc ${i<2?'top':''}">${esc(g)}</span>`).join('') : '<span class="hint">noch offen</span>';
+  $$('#ltabs button').forEach(b => { const n = c(b.dataset.l); b.innerHTML = `${TABL[b.dataset.l]}${n ? ` <small>${n}</small>` : ''}` });
+  renderMosaic(w);
+  if (!listPicked && !c(listTab)) listTab = ['loved','seen','disliked','notseen'].find(k => c(k)) || 'loved';
+  const nl = c('later'); $('#fywl b').textContent = nl || '';
+  renderList();
+  $('#tmdbkey').value = S.key ? '••••••••' + S.key.slice(-4) : '';
+}
+const TABL = {loved:'Gefeiert',seen:'Gesehen',disliked:'💩 Nicht gefeiert',notseen:'Nicht gesehen'};
+const listIds = (tab, q) => Object.entries(S.r).filter(([,r]) => q ? r.s !== 'notseen' && r.s !== 'dismissed' : r.s === tab).sort((a,b) => b[1].at - a[1].at).map(([id]) => item(id)).filter(Boolean)
+  .filter(it => !q || norm(it.t).includes(q) || norm(it.o).includes(q) || (it.f && norm(frName(it)).includes(q)));
+const tileHTML = (it, badge) => `<div class="gi" data-id="${esc(it.id)}">${posterSlot(it,'gimg')}${badge ? `<i class="gs s-${st(it.id)}">${SICON(st(it.id))}</i>` : ''}</div>`;
+function renderList(){
+  $$('#ltabs button').forEach(b => b.classList.toggle('on', b.dataset.l === listTab));
+  const ids = listIds(listTab, '');
+  $('#list').innerHTML = ids.length ? ids.slice(0, 6).map(it => tileHTML(it)).join('') : `<p class="hint" style="grid-column:1/-1">Noch nichts hier.</p>`;
+  $('#lmore').hidden = ids.length <= 6;
+  fillPosters($('#list'));
+  if (!$('#lpanel').hidden) renderPanel();
+}
+function renderPanel(){
+  const q = norm($('#lq').value);
+  $('#ltabs2').innerHTML = Object.keys(TABL).map(k => { const n = Object.values(S.r).filter(r => r.s === k).length; return `<button data-l="${k}" class="${!q && k === listTab ? 'on' : ''}">${TABL[k]}${n ? ` <small>${n}</small>` : ''}</button>` }).join('');
+  const ids = panelMode ? listIds('later', '').filter(it => !q || norm(it.t).includes(q) || norm(it.o).includes(q)) : listIds(listTab, q);
+  $('#lgrid').innerHTML = `<div class="grid">${ids.length ? ids.map(it => tileHTML(it, !!q)).join('') : `<p class="hint" style="grid-column:1/-1">${q ? 'Nichts gefunden.' : 'Noch nichts hier.'}</p>`}</div>`;
+  fillPosters($('#lgrid'));
+}
+let panelMode = '';
+function openPanel(mode){
+  panelMode = mode === 'later' ? 'later' : '';
+  const p = $('#lpanel'); p.hidden = false; p.classList.toggle('wl', !!panelMode);
+  $('#lpanel h3').textContent = panelMode ? 'Merkliste' : 'Meine Filme';
+  $('#lq').value = ''; $('#lqw').classList.remove('has');
+  renderPanel(); $('#lgrid').scrollTop = 0;
+  requestAnimationFrame(() => p.classList.add('on'));
+}
+function closePanel(){ const p = $('#lpanel'); p.classList.remove('on'); setTimeout(() => { if (!p.classList.contains('on')) p.hidden = true }, 300) }
+$('#lmore').onclick = () => openPanel();
+$('#fywl').onclick = () => openPanel('later');
+$('#lpclose').onclick = closePanel;
+$('#lpanel').addEventListener('click', e => { if (e.target.id === 'lpanel') closePanel() });
+$('#ltabs').onclick = e => { const b = e.target.closest('button'); if (b){ listTab = b.dataset.l; listPicked = true; renderList() } };
+$('#ltabs2').onclick = e => { const b = e.target.closest('button'); if (b){ listTab = b.dataset.l; listPicked = true; $('#lq').value = ''; $('#lqw').classList.remove('has'); renderList(); renderPanel(); $('#lgrid').scrollTop = 0 } };
+$('#lq').addEventListener('input', e => { $('#lqw').classList.toggle('has', !!e.target.value); renderPanel() });
+$('#lqx').onclick = () => { $('#lq').value = ''; $('#lqw').classList.remove('has'); renderPanel(); $('#lq').focus() };
+$('#lgrid').onclick = e => { const g = e.target.closest('.gi'); if (g) openDetail(item(g.dataset.id), g) };
+/* Einstellungen über das Zahnrad */
+function restoreSet(){ const n = $('#setsrc'); if (n && n.parentNode !== $('.pbody')){ n.hidden = true; $('.pbody').appendChild(n) } }
+$('#setbtn').onclick = () => {
+  openSheet('<h3>Einstellungen</h3>');
+  const n = $('#setsrc'); n.hidden = false; $('#sheetc').appendChild(n);
+};
+$('#list').onclick = e => { const g = e.target.closest('.gi'); if (g) openDetail(item(g.dataset.id), g) };
+$('#pname').onchange = e => { S.profile.name = e.target.value.trim(); save(); renderProfile() };
+/* Verschwommene Poster-Wand hinter dem Profilbild */
+let mosaicKey = '';
+function renderMosaic(w){
+  const fav = [...w].sort((a,b) => (st(b.id)==='loved') - (st(a.id)==='loved'));
+  const fill = fav.length < 12 ? CATALOG.filter(c => !fav.includes(c)).slice(0, 12 - fav.length) : [];
+  const list = [...fav, ...fill].slice(0, 18);
+  const key = list.map(i => i.id).join();
+  if (key === mosaicKey) return;
+  mosaicKey = key;
+  $('#mosaic').innerHTML = list.map(it => `<span data-mid="${esc(it.id)}"></span>`).join('');
+  $('#mosaic').querySelectorAll('[data-mid]').forEach(el => poster(item(el.dataset.mid)).then(u => { if (u) el.style.backgroundImage = `url("${u}")` }));
+}
+$('#subedit').onclick = () => {
+  const draw = () => PROVIDERS.map(x => `<button class="sub ${S.profile.subs.includes(x.id)?'on':''}" data-id="${x.id}"><i style="background:${x.c}"></i>${esc(x.n)}</button>`).join('');
+  openSheet(`<h3>Wo hast du ein Abo?</h3><p class="hint">Tippe alle an, die du wirklich hast.</p><div class="subs" id="subpick">${draw()}</div><div class="dlgb"><button class="btn" id="subok">Fertig</button></div>`);
+  $('#subpick').onclick = e => {
+    const b = e.target.closest('.sub'); if (!b) return;
+    const s = S.profile.subs, i = s.indexOf(b.dataset.id);
+    i < 0 ? s.push(b.dataset.id) : s.splice(i, 1);
+    save(); b.classList.toggle('on');
+  };
+  $('#subok').onclick = () => { closeSheet(); renderProfile() };
+};
+$('#avfile').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'), z = 256; c.width = c.height = z;
+    const m = Math.min(img.width, img.height);
+    c.getContext('2d').drawImage(img, (img.width-m)/2, (img.height-m)/2, m, m, 0, 0, z, z);
+    S.profile.avatar = c.toDataURL('image/jpeg', .85); save(); renderProfile();
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(f);
+};
+$('#savekey').onclick = async () => {
+  const v = $('#tmdbkey').value.trim();
+  if (v.startsWith('••')) return;
+  const old = S.key; S.key = v; const msg = $('#keymsg');
+  if (!v){ save(); msg.textContent = 'Schlüssel entfernt.'; renderProfile(); return }
+  msg.textContent = 'Prüfe …';
+  try{ await tmdb('/configuration'); save(); msg.textContent = 'Verbunden! Suche und Empfehlungen nutzen jetzt TMDB.'; renderProfile(); loadTrending(); tmdbRecs() }
+  catch{ S.key = old; msg.textContent = 'Der Schlüssel funktioniert leider nicht.' }
+};
+$('#export').onclick = () => {
+  const data = JSON.stringify({profile:{...S.profile, avatar:''}, r:S.r, items:S.items});
+  openSheet(`<h3>Deine Daten</h3><p class="hint">Kopiere den Text, um ihn auf einem anderen Gerät einzufügen.</p><textarea readonly id="exta">${esc(data)}</textarea><div class="dlgb"><button class="btn" id="excopy">Kopieren</button></div>`);
+  $('#excopy').onclick = async () => { try{ await navigator.clipboard.writeText(data); toast('Kopiert') }catch{ $('#exta').select(); toast('Markiert – jetzt kopieren') } };
+};
+$('#import').onclick = () => {
+  openSheet(`<h3>Daten einfügen</h3><textarea id="imta" placeholder="Hier einfügen …"></textarea><div class="dlgb"><button class="btn ghost" id="imx">Abbrechen</button><button class="btn" id="imok">Übernehmen</button></div>`);
+  $('#imx').onclick = closeSheet;
+  $('#imok').onclick = () => {
+    try{
+      const d = JSON.parse($('#imta').value);
+      if (!d.r) throw 0;
+      Object.assign(S.r, d.r); Object.assign(S.items, d.items||{});
+      if (d.profile){ S.profile.name = d.profile.name || S.profile.name; S.profile.subs = d.profile.subs || S.profile.subs }
+      save(); dirty = true; closeSheet(); renderProfile(); toast('Daten übernommen');
+    }catch{ toast('Das sieht nicht nach FilmSwipe-Daten aus') }
+  };
+};
+$('#reset').onclick = () => {
+  openSheet(`<h3>Wirklich alles löschen?</h3><p class="hint">Profil, Listen und Bewertungen werden aus diesem Browser entfernt. Das kann nicht rückgängig gemacht werden.</p><div class="dlgb"><button class="btn ghost" id="rx">Abbrechen</button><button class="btn" id="rok">Alles löschen</button></div>`);
+  $('#rx').onclick = closeSheet;
+  $('#rok').onclick = async () => {
+    try{ localStorage.removeItem('fs_state') }catch{}
+    // bewusst zurückgesetzt: leere Sicherung schreiben, damit nichts automatisch zurückkommt (alte Stände bleiben im Ordner backup/)
+    if (BACKUP) await fetch('/api/backup', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({r:{}, items:{}, profile:{name:'',avatar:'',subs:[]}})}).catch(() => {});
+    location.hash = ''; location.reload() };
+};
+
+/* ---------- Toast & Navigation ---------- */
+let tt;
+setTimeout(() => { const n = sessionStorage.getItem('fs_restored'); if (n){ sessionStorage.removeItem('fs_restored'); toast(`Deine ${n} Bewertungen wurden aus der Sicherung zurückgeholt`) } }, 600);
+function toast(m){ const t = $('#toast'); t.textContent = m.replace(/&amp;/g,'&'); t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2400) }
+const VIEWS = ['entdecken','fuerdich','suche','profil'];
+function refreshView(){
+  if (cur === 'entdecken') renderDeck();
+  if (cur === 'fuerdich') renderFY(true);
+  if (cur === 'profil') renderProfile();
+  if (cur === 'suche') search($('#q').value);
+}
+function route(){
+  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'entdecken';
+  closeSheet();
+  const prev = cur; cur = v;
+  $$('.view').forEach(x => x.classList.toggle('on', x.id === 'v-'+v));
+  $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
+  if (v === 'entdecken'){ deckList = deckList.filter(x => !st(x.id)); fillDeck() }
+  if (v === 'fuerdich'){ if (prev !== v) $('#fy').scrollTop = 0; renderFY(); tmdbRecs() }
+  if (v === 'suche') search($('#q').value);
+  if (v === 'profil'){ if (prev !== v) $('#v-profil .scrollv').scrollTop = 0; renderProfile() }
+}
+/* Neu laden: Inhalt schrumpft weg, Lade-Kreis, neue Titel wachsen rein – erst wenn deren Cover geladen sind */
+/* Popcorn wie beim Emoji: bauschige weiße Wölkchen, goldene Schale, Glanzpunkte.
+   Mehrere Varianten, damit jedes Korn anders aussieht. */
+/* Popcorn wie auf einem Foto: große, cremig-gelbe Blüten-Lappen mit Schatten in den Falten,
+   eine goldene Kern-Schale in einem Lappen und die typische wabenartige Struktur. */
+const POPS = [
+  {p:[[-4.6,-3.4,5.6,4.4,-35],[3.8,-4.2,5,4.2,30],[-1,2.6,6.6,5.4,0],[5.6,2.2,4.2,3.8,60]], k:[-4.4,-3.6,2.8,2.2,-35], w:[-1,3.4]},
+  {p:[[-3.6,-1.4,6,5,-20],[4.2,-3,5.2,4.4,40],[2.4,3.8,5.6,4.6,10],[-5.4,3.6,3.8,3.2,-50]], k:[4,-3.2,2.6,2,40], w:[-1.6,-.8]},
+  {p:[[0,-4.4,5.8,4.6,0],[-5,.8,5,4.4,-60],[4.8,1.2,5.2,4.4,55],[0,4,5.8,4.4,0]], k:[0,-4.6,2.8,2.1,0], w:[.4,3.6]},
+  {p:[[-3,-3,6.4,5.4,-15],[4.6,-1,5,4.4,35],[-.6,4,5.4,4.2,-5],[5.4,4.4,3.4,3,20]], k:[-3.4,-3.4,3,2.3,-15], w:[4.4,-1]},
+  {p:[[-4.4,-2,5.4,4.6,-40],[2,-5,5,4.2,15],[5.2,1.6,4.8,4.2,70],[-1.2,3.6,6.2,4.8,5]], k:[2,-5.2,2.6,2,15], w:[-1.6,3.6]},
+  {p:[[-3.8,-3.6,5.2,4.4,-30],[3.4,-3.8,5.2,4.4,30],[-4.4,3,5,4.2,-25],[3.8,3.4,5.6,4.6,25]], k:[3.4,3.6,2.8,2.2,25], w:[-3.6,-3.4]},
+];
+function popG(v){
+  const p = POPS[v % POPS.length], e = ([x,y,rx,ry,r], f, extra='') => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" transform="rotate(${r} ${x} ${y})" ${f} ${extra}/>`;
+  const [kx, ky, krx, kry, kr] = p.k, [wx, wy] = p.w;
+  const comb = [[-1.6,-1.2],[0,-1.4],[1.6,-1.2],[-.8,0],[.8,0],[-1.6,1.2],[0,1.4],[1.6,1.2]].map(([dx,dy]) => `<circle cx="${(wx+dx*1.25).toFixed(1)}" cy="${(wy+dy*1.25).toFixed(1)}" r=".85"/>`).join('');
+  return `
+    <g fill="#9c6a1e" opacity=".28" transform="translate(.4 .8)">${p.p.map(q => e(q, '')).join('')}</g>
+    <g stroke="#dcb35c" stroke-width=".55">${p.p.map(q => e(q, 'fill="url(#pkP)"')).join('')}</g>
+    <g fill="none" stroke="#e2bd6a" stroke-width=".5" opacity=".8">${p.p.map(([x,y,rx,ry,r]) => `<path d="M${(x-rx*.55).toFixed(1)} ${(y+ry*.35).toFixed(1)} q${(rx*.55).toFixed(1)} ${(ry*.5).toFixed(1)} ${(rx*1.1).toFixed(1)} 0" transform="rotate(${r} ${x} ${y})"/>`).join('')}</g>
+    <g fill="#f2d68e" opacity=".55">${comb}</g>
+    ${p.p.slice(0, 3).map(([x,y,rx,ry,r]) => `<ellipse cx="${(x-rx*.3).toFixed(1)}" cy="${(y-ry*.45).toFixed(1)}" rx="${(rx*.3).toFixed(1)}" ry="${(ry*.16).toFixed(1)}" transform="rotate(${r-20} ${x} ${y})" fill="#fff" opacity=".9"/>`).join('')}
+    <g transform="rotate(${kr} ${kx} ${ky})"><ellipse cx="${kx}" cy="${ky}" rx="${krx+.7}" ry="${kry+.6}" fill="#fbe9b0" stroke="#d9ae55" stroke-width=".45"/><ellipse cx="${kx}" cy="${ky+.2}" rx="${krx*1.12}" ry="${kry*1.12}" fill="url(#pkK)"/><path d="M${kx-krx*.9} ${ky-kry*.2} q${krx*.9} ${-kry*1.1} ${krx*1.8} 0" fill="none" stroke="#fff3c4" stroke-width=".7" stroke-linecap="round" opacity=".9"/></g>`;
+}
+const popSVG = (v, cls='') => `<svg class="${cls}" viewBox="-12 -11 24 23">${popG(v)}</svg>`;
+document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <radialGradient id="pkP" cx=".36" cy=".3" r=".85"><stop offset="0" stop-color="#fffbea"/><stop offset=".45" stop-color="#fcefbc"/><stop offset=".8" stop-color="#f4dc8e"/><stop offset="1" stop-color="#e2bd66"/></radialGradient>
+  <radialGradient id="pkK" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#ffc53a"/><stop offset=".6" stop-color="#f0a524"/><stop offset="1" stop-color="#c97d12"/></radialGradient>
+</defs></svg>`);
+function popSpinner(){
+  const n = 8;
+  return Array.from({length:n}, (_, i) => {
+    const a = i / n * Math.PI * 2 - Math.PI / 2, x = 50 + Math.cos(a) * 35, y = 50 + Math.sin(a) * 35;
+    return `<g class="pk" style="animation-delay:${(i - n) * .1}s"><g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(i * 53) % 360}) scale(${(.9 + (i % 3) * .07).toFixed(2)})">${popG(i)}</g></g>`;
+  }).join('');
+}
+document.querySelectorAll('.rspin').forEach(el => el.innerHTML = `<svg viewBox="0 0 100 100">${popSpinner()}</svg>`);
+/* Ticket reißt in zwei Hälften, von hinten kommt ein neues */
+function ticketTear(a){
+  const ic = a.querySelector('svg.ti'); if (!ic || a.querySelector('.tear')) return;
+  if (getComputedStyle(a).position === 'static') a.style.position = 'relative';
+  const L = 'polygon(0 0,51% 0,47% 14%,54% 28%,46% 42%,53% 56%,46% 70%,54% 84%,49% 100%,0 100%)';
+  const Rr = 'polygon(51% 0,100% 0,100% 100%,49% 100%,54% 84%,46% 70%,53% 56%,46% 42%,54% 28%,47% 14%)';
+  const halves = [[L, -1], [Rr, 1]].map(([clip, d]) => {
+    const cl = ic.cloneNode(true); cl.classList.add('tear');
+    cl.style.cssText = `position:absolute;left:${ic.offsetLeft}px;top:${ic.offsetTop}px;clip-path:${clip};pointer-events:none;margin:0`;
+    a.appendChild(cl);
+    cl.animate([
+      {transform:'translate(0,0) rotate(0)', opacity:1},
+      {transform:`translate(${d*1.5}px,-1px) rotate(${d*6}deg)`, opacity:1, offset:.25},
+      {transform:`translate(${d*9}px,10px) rotate(${d*28}deg)`, opacity:0}
+    ], {duration:520, easing:'cubic-bezier(.3,.6,.4,1)'}).onfinish = () => cl.remove();
+    return cl;
+  });
+  ic.animate([
+    {transform:'scale(.4) translateY(8px)', opacity:0},
+    {transform:'scale(.4) translateY(8px)', opacity:0, offset:.35},
+    {transform:'scale(1.12) translateY(-1px)', opacity:1, offset:.78},
+    {transform:'scale(1) translateY(0)', opacity:1}
+  ], {duration:720, easing:'cubic-bezier(.2,.8,.3,1.2)'});
+}
+/* Popcorn-Explosion aus dem Entdecken-Knopf */
+function popBurst(a){
+  const ic = a.querySelector('svg') || a, r = ic.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height * .35;
+  ic.animate([{transform:'scale(1)'}, {transform:'scale(1.14) rotate(-4deg)', offset:.3}, {transform:'scale(.96)', offset:.6}, {transform:'scale(1)'}], {duration:420, easing:'ease-out'});
+  // echte Physik: schneller Start nach oben, Schwerkraft zieht sie beschleunigt nach unten aus dem Bild
+  const n = 7, G = 2600, parts = [];
+  for (let i = 0; i < n; i++){
+    const el = document.createElement('div');
+    el.className = 'popk'; el.innerHTML = popSVG(i);
+    const sz = 11 + Math.random() * 6; el.style.width = el.style.height = sz + 'px';
+    el.style.left = (cx - sz / 2) + 'px'; el.style.top = (cy - sz / 2) + 'px';
+    document.body.appendChild(el);
+    const spread = (i - (n - 1) / 2) / ((n - 1) / 2);            // -1 … 1
+    parts.push({el, x:0, y:0, vx: spread * 150 + (Math.random() * 60 - 30), vy: -(430 + Math.random() * 260),
+      r: Math.random() * 360, vr: (Math.random() * 2 - 1) * 720, delay: i * 14, s: .35});
+  }
+  const t0 = performance.now(); let last = t0;
+  const step = now => {
+    const dt = Math.min(.033, (now - last) / 1000); last = now;
+    let alive = 0;
+    for (const p of parts){
+      if (!p.el.isConnected) continue;
+      if (now - t0 < p.delay){ alive++; continue }
+      p.vy += G * dt; p.vx *= .995;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt;
+      p.s = Math.min(1, p.s + dt * 9);                             // „ploppt“ beim Rausfliegen auf
+      const fade = p.y > 40 ? Math.max(0, 1 - (p.y - 40) / 60) : 1;
+      p.el.style.transform = `translate(${p.x}px,${p.y}px) rotate(${p.r}deg) scale(${p.s})`;
+      p.el.style.opacity = fade;
+      if (fade <= 0 || now - t0 > 2000) p.el.remove(); else alive++;
+    }
+    if (alive) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+function reloadView(v, build){
+  if (v.classList.contains('out')) return;
+  const spin = v.querySelector('.rspin');
+  v.classList.remove('in'); v.classList.add('out'); spin.classList.add('on');
+  const t0 = Date.now();
+  setTimeout(async () => {
+    const its = build() || [];
+    // Cover der neuen Titel vorladen, damit nichts nachploppt (max. 1,2 s warten)
+    await Promise.race([Promise.all(its.map(it => poster(it).then(u => u && new Promise(r => { const i = new Image(); i.onload = i.onerror = r; i.src = u })))), new Promise(r => setTimeout(r, 1200))]);
+    v.querySelectorAll('[data-pid]').forEach(el => { const it = item(el.dataset.pid), u = it && knownPoster(it); if (u){ const img = new Image(); img.className = el.dataset.cls || 'poster'; img.alt = ''; img.referrerPolicy = 'no-referrer'; img.draggable = false; img.src = u; el.replaceWith(img); const bg = img.closest('.cardx,.fyc')?.querySelector('.bg'); if (bg) bg.style.backgroundImage = `url("${u}")` } });
+    await new Promise(r => setTimeout(r, Math.max(0, 450 - (Date.now() - t0))));
+    spin.classList.remove('on');
+    v.classList.remove('out'); void v.offsetWidth; v.classList.add('in');
+    setTimeout(() => v.classList.remove('in'), 650);
+  }, 220);
+}
+/* Aktiven Tab nochmal antippen = neu laden (wie bei TikTok/Instagram) */
+$('#nav').addEventListener('click', e => {
+  const a = e.target.closest('a[data-v]');
+  if (a?.dataset.v === 'entdecken') popBurst(a);
+  if (a?.dataset.v === 'fuerdich' && a.dataset.v === cur) ticketTear(a);
+  if (!a || a.dataset.v !== cur) return;
+  e.preventDefault();
+  if (cur === 'entdecken'){
+    reloadView($('#v-entdecken'), () => {
+      deckList.forEach(x => skipped.add(x.id));
+      const pool = nextCandidates(14);
+      deckList = [];
+      while (deckList.length < 3 && pool.length) deckList.push(pool.splice(Math.floor(Math.random() * Math.min(pool.length, 6)), 1)[0]);
+      renderDeck();
+      return deckList.slice(0, 2);
+    });
+  }
+  if (cur === 'fuerdich') reloadView($('#v-fuerdich'), () => { const fy = $('#fy'), i = Math.round(fy.scrollTop / fy.clientHeight); recs.slice(0, i + 3).forEach(r => fySeen.add(r.it.id)); dirty = true; renderFY(); $('#fy').scrollTop = 0; tmdbRecs(); return recs.slice(0, 2).map(r => r.it) });
+  if (cur === 'suche'){ $('#results').scrollTo({top:0, behavior:'smooth'}); $('#q').focus() }
+  if (cur === 'profil') $('#v-profil .scrollv').scrollTo({top:0, behavior:'smooth'});
+});
+/* Für dich am Computer: eine Karte pro Mausrad-Bewegung, wie TikTok */
+{
+  const fy = $('#fy'); let acc = 0, lock = false, accT;
+  const ease = t => 1 - Math.pow(1 - t, 4);   // schnell los, weich auslaufen – wie TikTok
+  const go = dir => {
+    const h = fy.clientHeight, i = Math.round(fy.scrollTop / h) + dir;
+    const max = fy.children.length - 1;
+    if (i < 0 || i > max) return;
+    lock = true;
+    const from = fy.scrollTop, to = i * h, t0 = performance.now(), dur = 460;
+    fy.style.scrollSnapType = 'none';
+    const step = now => {
+      const t = Math.min(1, (now - t0) / dur);
+      fy.scrollTop = from + (to - from) * ease(t);
+      if (t < 1) requestAnimationFrame(step);
+      else { fy.scrollTop = to; fy.style.scrollSnapType = ''; setTimeout(() => { lock = false; acc = 0 }, 120) }
+    };
+    requestAnimationFrame(step);
+  };
+  // Tiefe: die Karte, die rausgeht, wird minimal kleiner und dunkler
+  let raf = 0;
+  fy.addEventListener('scroll', () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0;
+    const h = fy.clientHeight, top = fy.scrollTop, i0 = Math.floor(top / h);
+    for (const i of [i0 - 1, i0, i0 + 1]){
+      const c = fy.children[i]; if (!c || !c.classList.contains('fyc')) continue;
+      const p = (i * h - top) / h;  // 0 = genau im Bild, -1 = oben raus, 1 = unten
+      const inner = c.querySelector('.in');
+      if (inner){ const q = Math.min(1, Math.abs(p)); inner.style.transform = p < 0 ? `scale(${1 - q * .07}) translateY(${q * 40}px)` : ''; inner.style.opacity = p < 0 ? 1 - q * .55 : '' }
+    }
+  }) }, {passive:true});
+  fy.addEventListener('wheel', e => {
+    if (e.ctrlKey) return;
+    e.preventDefault();
+    if (lock) return;
+    acc += e.deltaY; clearTimeout(accT); accT = setTimeout(() => acc = 0, 180);
+    if (Math.abs(acc) > 60){ const d = Math.sign(acc); acc = 0; go(d) }
+  }, {passive:false});
+  document.addEventListener('keydown', e => {
+    if (cur !== 'fuerdich' || detIt || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+    if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' '){ e.preventDefault(); if (!lock) go(1) }
+    if (e.key === 'ArrowUp' || e.key === 'PageUp'){ e.preventDefault(); if (!lock) go(-1) }
+  });
+}
+window.addEventListener('hashchange', route);
+
+/* ---------- Login-Seite ---------- */
+let authMode = 'in';
+const needAuth = () => !AUTH && (CLOUD || !S.authSkip);
+function showAuth(){
+  const a = $('#auth'); a.hidden = false; a.classList.remove('gone');
+  $('#authskip').hidden = CLOUD; $('#anote').hidden = CLOUD;
+  if (!$('#aname').value) $('#aname').value = S.profile.name || '';
+  setAuthMode(authMode);
+}
+function hideAuth(){ const a = $('#auth'); a.classList.add('gone'); setTimeout(() => { a.hidden = true; a.classList.remove('gone') }, 320) }
+function setAuthMode(m){
+  authMode = m;
+  document.querySelectorAll('#aseg button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  $('#aname').hidden = m !== 'up';
+  $('#atitle').textContent = m === 'up' ? 'Konto erstellen' : 'Willkommen zurück';
+  $('#ago').textContent = m === 'up' ? 'Registrieren' : 'Anmelden';
+  $('#apw').autocomplete = m === 'up' ? 'new-password' : 'current-password';
+  $('#aforgot').hidden = m === 'up';
+  $('#aerr').textContent = ''; $('#aerr').className = 'aerr';
+}
+$('#aseg').onclick = e => { const b = e.target.closest('button'); if (b) setAuthMode(b.dataset.m) };
+const authMsg = (t, ok) => { $('#aerr').textContent = t; $('#aerr').className = 'aerr' + (ok ? ' ok' : '') };
+$('#aform').onsubmit = async e => {
+  e.preventDefault();
+  if (!CLOUD) return authMsg('Die Anmeldung ist noch nicht eingerichtet – tippe unten auf „Erstmal ohne Konto weiter“.');
+  const email = $('#amail').value.trim(), pw = $('#apw').value, name = $('#aname').value.trim();
+  const btn = $('#ago'); btn.disabled = true; btn.classList.add('busy'); authMsg('');
+  try{
+    if (authMode === 'up'){
+      const j = await sbAuth('signup?redirect_to=' + encodeURIComponent(location.origin + location.pathname), {email, password:pw, data:{name}});
+      if (name) { S.profile.name = name; save() }
+      if (!j.access_token){ setAuthMode('in'); $('#amail').value = email; authMsg('Fast fertig! Wir haben dir eine E-Mail geschickt – bestätige sie und melde dich dann hier an.', true); return }
+      setSession(j);
+    } else setSession(await sbAuth('token?grant_type=password', {email, password:pw}));
+    $('#apw').value = '';
+    hideAuth(); renderAcct();
+    await syncFromCloud();
+  }catch(err){ authMsg(err.message) }
+  finally{ btn.disabled = false; btn.classList.remove('busy') }
+};
+$('#aforgot').onclick = async () => {
+  const email = $('#amail').value.trim();
+  if (!email) return authMsg('Gib oben deine E-Mail ein, dann schicken wir dir einen Link.');
+  if (!CLOUD) return authMsg('Die Anmeldung ist noch nicht eingerichtet.');
+  try{ await sbAuth('recover', {email}); authMsg('Link zum Zurücksetzen ist unterwegs – schau in dein Postfach.', true) }catch(err){ authMsg(err.message) }
+};
+$('#authskip').onclick = () => { S.authSkip = true; save(); hideAuth() };
+function renderAcct(){
+  const on = !!AUTH;
+  $('#acctl').textContent = on ? 'Angemeldet als ' + (AUTH.email || '') + ' · deine Filme sind in der Cloud gesichert.' : (CLOUD ? 'Nicht angemeldet – deine Filme sind nur auf diesem Gerät.' : 'Konten sind noch nicht eingerichtet. Deine Filme sind auf diesem Gerät gespeichert.');
+  $('#alogout').hidden = !on; $('#alogin').hidden = on;
+}
+$('#alogin').onclick = () => { closeSheet(); authMode = 'in'; showAuth() };
+$('#alogout').onclick = async () => {
+  await cloudPushNow().catch(() => {});
+  try{ if (AUTH) await sbAuth('logout', {}, AUTH.at) }catch{}
+  AUTH = null; store.set('fs_auth', null); delete S.syncAt; S.authSkip = false; store.set('fs_state', S);
+  closeSheet(); renderAcct(); showAuth();
+};
+renderAcct();
+
+/* Start: Tutorial nur beim allerersten Mal (erst nachdem eine Sicherung ggf. zurückgeholt wurde), danach Login */
+Promise.all([Promise.race([bkReady, new Promise(r => setTimeout(r, 1500))]), authFromLink]).then(() => {
+  renderAcct();
+  if (sessionStorage.getItem('fs_confirmed')){ sessionStorage.removeItem('fs_confirmed'); toast('E-Mail bestätigt – du bist angemeldet ✓') }
+  if (!S.intro){
+    $('#intro').hidden = false;
+    $('#istart').onclick = () => {
+      S.intro = true; S.profile.name = $('#iname').value.trim() || S.profile.name; save();
+      $('#intro').hidden = true; updateCount();
+      if (needAuth()) showAuth();
+    };
+  } else if (needAuth()) showAuth();
+  if (AUTH) syncFromCloud();
+});
+/* Als App installierbar (Startbildschirm), offline-fähig */
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+loadPool();
+route();
+loadTrending(); loadFresh(); loadHype();
+}
