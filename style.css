@@ -634,3 +634,26 @@ img{-webkit-user-drag:none;user-select:none}
 .c-disliked{color:#c58b4c}
 .fbig.one{grid-template-columns:1fr}
 .c-no{color:var(--no)}
+
+/* ---- v28: „Für dich“ als TikTok-Pager (Karten folgen dem Finger) ---- */
+.fy{position:relative;overflow:hidden;touch-action:none;overscroll-behavior:none;scroll-snap-type:none;-webkit-user-select:none;user-select:none}
+.fy .fyc{position:absolute;left:0;top:0;width:100%;height:100%;scroll-snap-align:none;will-change:transform;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.fyc .in{will-change:auto}
+.fyc .bg{transform:translateZ(0)}
+
+/* ---- v28: Tab-Leiste wie bei Apple – Glas-Kreis um den aktiven Tab, lässt sich rüberziehen ---- */
+#nav{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#nav a{-webkit-user-drag:none}
+#nav .npill{position:absolute;z-index:0;left:0;top:5px;height:calc(var(--navh) - 10px);width:0;border-radius:27px;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.07));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.07),0 4px 14px rgba(0,0,0,.28);
+  opacity:0;transition:opacity .2s}
+#nav .npill.ready{opacity:1;transition:transform .5s cubic-bezier(.3,1.4,.45,1),width .35s cubic-bezier(.3,1.2,.45,1),background .25s,box-shadow .25s,opacity .2s}
+#nav .npill.drag{transition:transform .12s cubic-bezier(.2,.8,.3,1),width .2s,background .2s,box-shadow .2s;
+  background:linear-gradient(180deg,rgba(255,255,255,.24),rgba(255,255,255,.1));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 0 0 1px rgba(255,255,255,.12),0 8px 24px rgba(0,0,0,.4)}
+#nav.dragging a.on{color:var(--mut)}
+#nav.dragging a.on .tf{fill:transparent}
+#nav.dragging a.on .ti path:not(.tf),#nav.dragging a.on .ti circle:not(.tf){stroke:currentColor}
+#nav a.hov{color:var(--loved)}
+#nav a.hov .ti{transform:scale(1.12)}

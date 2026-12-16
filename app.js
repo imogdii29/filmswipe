@@ -18,8 +18,22 @@ const ICON = {
 /* ---------- Speicher ---------- */
 const store = {
   get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d }catch{ return d } },
-  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)) }catch{} }
+  set(k, v){
+    const s = JSON.stringify(v);
+    try{ localStorage.setItem(k, s) }
+    catch{ // Speicher voll: zuerst die Caches (Cover, TMDB) opfern, nie Bewertungen oder Login
+      try{ ['fs_tmdb','fs_posters'].forEach(x => x !== k && localStorage.removeItem(x)); localStorage.setItem(k, s) }catch{} }
+  }
 };
+/* Zweiter, absturzsicherer Speicher (IndexedDB). iOS verliert bei einem Absturz der Web-App manchmal
+   die letzten localStorage-Änderungen – dann holen wir Login und Bewertungen von hier zurück. */
+const idb = (() => {
+  let p;
+  const db = () => p ||= new Promise((res, rej) => { const q = indexedDB.open('filmswipe', 1); q.onupgradeneeded = () => q.result.createObjectStore('kv'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error) });
+  const tx = (mode, f) => db().then(d => new Promise((res, rej) => { const t = d.transaction('kv', mode), q = f(t.objectStore('kv')); t.oncomplete = () => res(q.result); t.onerror = t.onabort = () => rej(t.error) }));
+  return {get: k => tx('readonly', o => o.get(k)).catch(() => undefined), set: (k, v) => tx('readwrite', o => v == null ? o.delete(k) : o.put(v, k)).catch(() => {})};
+})();
+try{ navigator.storage?.persist?.() }catch{}
 const S = Object.assign({profile:{name:'',avatar:'',subs:[]}, r:{}, items:{}, key:'', intro:false}, store.get('fs_state', {}));
 if (!S.key && window.TMDB_KEY) S.key = String(window.TMDB_KEY).trim();
 /* Sicherung als Datei auf dem PC (nur über den lokalen Server auf localhost) */
@@ -27,7 +41,9 @@ const BACKUP = location.hostname === 'localhost';
 let bkT = 0;
 const pushBackup = () => { if (!BACKUP) return; clearTimeout(bkT); bkT = setTimeout(() =>
   fetch('/api/backup', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(S), keepalive:true}).catch(() => {}), 1500) };
-const save = () => { store.set('fs_state', S); pushBackup(); cloudPush() };
+let idbT = 0;
+const idbSave = () => { clearTimeout(idbT); idbT = setTimeout(() => idb.set('state', JSON.parse(JSON.stringify(S))), 400) };
+const save = () => { store.set('fs_state', S); idbSave(); pushBackup(); cloudPush() };
 const bkReady = !BACKUP ? Promise.resolve() : fetch('/api/backup').then(r => r.ok ? r.json() : null).then(b => {
   const nb = Object.keys(b?.r || {}).length, nl = Object.keys(S.r).length;
   if (b && nb > 0 && (nl === 0 || nl < nb * .5)){
@@ -57,16 +73,40 @@ async function sbAuth(path, body, tok){
 }
 function setSession(j){
   AUTH = {at:j.access_token, rt:j.refresh_token, exp:Date.now() + (j.expires_in || 3600) * 1000, id:j.user?.id || AUTH?.id, email:j.user?.email || AUTH?.email};
-  store.set('fs_auth', AUTH);
+  store.set('fs_auth', AUTH); idb.set('auth', AUTH);
 }
+/* Token erneuern – immer nur einmal gleichzeitig. Supabase tauscht den Refresh-Token bei jeder Erneuerung aus;
+   zwei parallele Erneuerungen mit demselben alten Token haben früher zum Rauswurf geführt. */
+let refreshing = null;
 async function authToken(){
   if (!CLOUD || !AUTH) return null;
   if (Date.now() > AUTH.exp - 60e3){
-    try{ setSession(await sbAuth('token?grant_type=refresh_token', {refresh_token:AUTH.rt})) }
-    catch(e){ if (/invalid|expired|not found/i.test(e.message)){ AUTH = null; store.set('fs_auth', null) } return null }
+    refreshing ||= (async () => {
+      try{ setSession(await sbAuth('token?grant_type=refresh_token', {refresh_token:AUTH.rt})); return true }
+      catch(e){
+        // nur abmelden, wenn Supabase den Token wirklich ablehnt – bei Funklöchern einfach später nochmal
+        if (/refresh token|invalid|expired|not found|revoked/i.test(e.message) && !/failed to fetch|load failed|network/i.test(e.message)){ AUTH = null; store.set('fs_auth', null); idb.set('auth', null) }
+        return false;
+      }
+      finally{ setTimeout(() => refreshing = null, 0) }
+    })();
+    if (!await refreshing) return null;
   }
-  return AUTH.at;
+  return AUTH?.at || null;
 }
+/* Beim Start: Login/Bewertungen aus IndexedDB zurückholen, falls localStorage sie verloren hat */
+const idbRestore = (async () => {
+  const [a, s] = await Promise.all([idb.get('auth'), idb.get('state')]);
+  if (!AUTH && a?.rt){ AUTH = a; store.set('fs_auth', a) }
+  else if (AUTH) idb.set('auth', AUTH);
+  if (s && Object.keys(s.r || {}).length){
+    const n = mergeState(s);
+    if (s.fAsk) S.fAsk = Object.assign({}, s.fAsk, S.fAsk);
+    if (n || !store.get('fs_state', null)) store.set('fs_state', S);
+    if (n) idbRestore.n = n;
+  }
+  idbSave();
+})().catch(() => {});
 async function cloudPull(){
   const t = await authToken(); if (!t) return undefined;
   const r = await fetch(`${SB.url}/rest/v1/user_state?select=state,updated_at&user_id=eq.${AUTH.id}`, {headers:{apikey:SB.key, Authorization:'Bearer ' + t}});
@@ -87,7 +127,7 @@ function cloudPush(){ if (!CLOUD || !AUTH) return; clearTimeout(clT); clT = setT
 const authFromLink = (async () => {
   if (!CLOUD || !/access_token=/.test(location.hash)) return false;
   const q = new URLSearchParams(location.hash.slice(1));
-  history.replaceState(null, '', location.pathname + location.search + '#entdecken');
+  window.history.replaceState(null, '', location.pathname + location.search + '#entdecken');
   try{
     const u = await (await fetch(SB.url + '/auth/v1/user', {headers:{apikey:SB.key, Authorization:'Bearer ' + q.get('access_token')}})).json();
     setSession({access_token:q.get('access_token'), refresh_token:q.get('refresh_token'), expires_in:+q.get('expires_in') || 3600, user:u});
@@ -124,7 +164,7 @@ async function syncFromCloud(){
 const PC = store.get('fs_posters', {});      // Cover-Cache
 const TM = store.get('fs_tmdb', {});         // TMDB-Zuordnung & Details
 const savePC = () => store.set('fs_posters', PC);
-const saveTM = () => store.set('fs_tmdb', TM);
+const saveTM = () => { const ks = Object.keys(TM); if (ks.length > 700) ks.slice(0, ks.length - 600).forEach(k => delete TM[k]); store.set('fs_tmdb', TM) };
 
 const CAT = new Map(CATALOG.map(i => [i.id, i]));
 const POOL = new Map();                       // TMDB-Trends & Empfehlungen (nicht gespeichert)
@@ -189,7 +229,8 @@ async function wdImage(qid){
 }
 // fehlgeschlagene Cover einmalig neu versuchen (neue Quellen)
 if (!localStorage.getItem('fs_pcv3')){ for (const k in PC) if (!PC[k]) delete PC[k]; savePC(); localStorage.setItem('fs_pcv3','1') }
-function poster(it){
+function poster(it){ return posterRaw(it).then(smallImg) }
+function posterRaw(it){
   if (it.poster) return Promise.resolve(it.poster);
   if (it.id in PC && (PC[it.id] || !S.key)) return Promise.resolve(PC[it.id] || null);
   if (inflight[it.id]) return inflight[it.id];
@@ -221,7 +262,16 @@ function fillPosters(root){
     });
   });
 }
-const knownPoster = it => it.poster || PC[it.id] || null;
+/* Wikimedia-Originale können 4000+ Pixel groß sein → auf 960 px verkleinert laden (spart viel Arbeitsspeicher) */
+const WMH = {commons:'commons.wikimedia.org', en:'en.wikipedia.org', de:'de.wikipedia.org'};
+function smallImg(u){
+  if (!u || !u.includes('upload.wikimedia.org')) return u;
+  const t = u.match(/^(.*\/thumb\/.*\/)(\d+)px-([^/]+)$/);
+  if (t) return +t[2] > 960 ? `${t[1]}960px-${t[3]}` : u;
+  const m = u.match(/^https:\/\/upload\.wikimedia\.org\/wikipedia\/(commons|en|de)\/[0-9a-f]\/[0-9a-f]{2}\/([^/?#]+)$/);
+  return m ? `https://${WMH[m[1]]}/wiki/Special:FilePath/${m[2]}?width=960` : u;
+}
+const knownPoster = it => smallImg(it.poster || PC[it.id] || null);
 const posterSlot = (it, cls='poster') => { const u = knownPoster(it);
   return u ? `<img class="${cls}" src="${esc(u)}" alt="" referrerpolicy="no-referrer" draggable="false" decoding="sync">`
            : `<div data-pid="${esc(it.id)}" data-cls="${cls}" style="display:contents">${phHTML(it, cls==='poster'?'ph':cls+' ph')}</div>` };
@@ -552,6 +602,20 @@ function seriesInfo(it){
   };
 }
 
+/* ---------- Was schon gezeigt wurde (bleibt auch nach dem Schließen gespeichert) ---------- */
+const SHOWN = store.get('fs_shown', {});
+let shT = 0;
+function markShown(id){
+  if (!id) return;
+  SHOWN[id] = Date.now(); clearTimeout(shT);
+  shT = setTimeout(() => {
+    const e = Object.entries(SHOWN);
+    if (e.length > 1500) e.sort((a,b) => a[1]-b[1]).slice(0, e.length - 1500).forEach(([k]) => delete SHOWN[k]);
+    store.set('fs_shown', SHOWN);
+  }, 600);
+}
+const shownDays = id => SHOWN[id] ? (Date.now() - SHOWN[id]) / 864e5 : Infinity;
+
 /* ---------- Entdecken (Swipe-Feed) ---------- */
 let deckList = [], history = [], dirty = true, cur = '', riseNext = false;
 const skipped = new Set();
@@ -572,6 +636,8 @@ function discoverScore(it, T){
     else if (si.earlierOpen) s *= .15;   // erst den früheren Teil fragen
     else if (si.earlierSeen) s *= 1.6;
   }
+  const sd = shownDays(it.id);                 // schon mal gezeigt, aber nicht bewertet → erstmal andere
+  if (sd < 2) s *= .06; else if (sd < 10) s *= .35;
   return s * (.55 + Math.random() * .9);
 }
 function nextCandidates(n){
@@ -635,6 +701,7 @@ function advanceDeck(old){
   bindDrag(front);
   cardDetails(deck);
   updateCount();
+  markShown(deckList[0]?.id);
 }
 function renderDeck(){
   const deck = $('#deck');
@@ -648,6 +715,7 @@ function renderDeck(){
   cardDetails(deck);
   bindDrag(deck.querySelector('.cardx:not(.back)'));
   updateCount();
+  markShown(deckList[0]?.id);
 }
 function updateCount(){
   const n = Object.keys(S.r).length, w = Object.values(S.r).filter(r => WATCH(r.s)).length;
@@ -886,27 +954,33 @@ document.addEventListener('keydown', e => {
 }, true);
 
 /* ---------- Für dich ---------- */
-let recs = []; const fySeen = new Set();
-function buildRecs(){
+let recs = [], fyRest = []; const fySeen = new Set();
+const FY_SKIP = ['seen','loved','disliked','later','dismissed'];
+/* keepN: so viele Karten vorne bleiben stehen (die hat man schon gesehen), der Rest wird neu gemischt */
+function buildRecs(keepN = 0){
   const T = taste();
+  const keep = recs.slice(0, keepN), have = new Set(keep.map(r => r.it.id));
   const watched = Object.entries(S.r).filter(([,r]) => r.s==='seen'||r.s==='loved').map(([id,r]) => ({it:item(id), s:r.s})).filter(x => x.it);
   const pool = new Map([...CATALOG, ...POOL.values(), ...Object.values(S.items)].map(i => [i.id, i]));
-  const out = [];
+  const out = [], now = Date.now();
   for (const it of pool.values()){
+    if (have.has(it.id)) continue;
     const s0 = st(it.id);
-    if (['seen','loved','disliked','later','dismissed'].includes(s0)) continue;
+    if (FY_SKIP.includes(s0)) continue;
+    if (it.y > new Date().getFullYear()) continue;
+    const si = seriesInfo(it);
+    // „Nicht gesehen“ weggeswipt → hier nicht ständig wieder zeigen. Nur mit starkem Grund und frühestens nach 2 Wochen.
+    if (s0 === 'notseen' && (now - (S.r[it.id].at || 0) < 14 * 864e5 || !(it.recFrom?.length || si.prevSeen))) continue;
     let score = affinity(it, T) * 3, reason = '';
     const acts = (it.a||[]).filter(a => T.aw[a]);
     score += acts.reduce((s,a) => s + T.aw[a], 0) * .6;
-    const si = seriesInfo(it);
     if (it.f){
       if (si.earlierNo) score -= 4;
       else if (si.earlierOpen) score -= 2.5;
       else if (si.prevSeen){ score += si.anyLoved ? 6 : 4; reason = (it.n ? 'Nächster Teil: ' : 'Aus der Welt von ') + frName(it) }
     }
     if (it.recFrom?.length){ score += 2 + it.recFrom.length; if (!reason) reason = `Weil du „${item(it.recFrom[0])?.t}“ ${st(it.recFrom[0])==='loved'?'gefeiert':'gesehen'} hast` }
-    if (s0 === 'notseen') score -= .6;
-    if (it.y > new Date().getFullYear()) continue;
+    if (s0 === 'notseen') score -= 2;
     score += popW(it) * 1.2 + (isNew(it) ? .6 : 0) + hype(it) * 2;
     if (!reason && hype(it) > .55) reason = '🔥 Gerade überall angesagt';
     if (!reason){
@@ -918,12 +992,29 @@ function buildRecs(){
       if (acts.length && best && !(best.it.a||[]).includes(acts[0])) reason = `Mit ${acts[0]}`;
       else if (best) reason = `Weil du „${best.it.t}“ ${best.s==='loved'?'gefeiert':'gesehen'} hast`;
     }
-    out.push({it, score: score + Math.random()*.4, reason});
+    // schon gezeigt? Diese Sitzung → ganz nach hinten; in den letzten Tagen → deutlich weniger
+    const sd = shownDays(it.id);
+    if (fySeen.has(it.id)) score -= 1000;
+    else if (sd < 1) score -= 6; else if (sd < 4) score -= 3.5; else if (sd < 14) score -= 1.2;
+    // kräftig mischen, damit es sich jedes Mal anders anfühlt (wie TikTok)
+    out.push({it, score: score * (.75 + Math.random() * .5) + Math.random() * 1.6, reason});
   }
-  // beim Neuladen: schon gezeigte Titel nach hinten, etwas Zufall für frische Mischung
-  out.forEach(r => { if (fySeen.has(r.it.id)) r.score -= 1000; r.score *= .85 + Math.random() * .3 });
-  recs = out.sort((a,b) => b.score - a.score).slice(0, 40);
+  out.sort((a,b) => b.score - a.score);
+  // nicht zwei Teile derselben Reihe direkt hintereinander
+  const mixed = [], wait = [];
+  for (const r of out){
+    const last = mixed[mixed.length - 1]?.it ?? keep[keep.length - 1]?.it;
+    if (r.it.f && last?.f === r.it.f) wait.push(r); else { mixed.push(r); if (wait.length && wait[0].it.f !== r.it.f) mixed.push(wait.shift()) }
+  }
+  fyRest = mixed.concat(wait);
+  recs = keep.concat(fyRest.splice(0, 25));
   dirty = false;
+}
+/* Unendlich weiter: hinten neue Karten anhängen */
+function fyMore(){
+  let n = 0;
+  while (n < 20 && fyRest.length){ const r = fyRest.shift(); if (!FY_SKIP.includes(st(r.it.id))){ recs.push(r); n++ } }
+  if (!n && !fyRest.length && recs.length){ const keep = recs.length; buildRecs(keep) }   // alles durch → frisch mischen (gezeigte ganz hinten)
 }
 async function tmdbRecs(){
   if (!S.key) return;
@@ -949,10 +1040,11 @@ async function tmdbRecs(){
   }));
   if (added){ dirty = true; if (cur === 'fuerdich') renderFY(true) }
 }
-function fyCard(r){
+function fyCard(r, i){
   const it = r.it, s = st(it.id);
   const fr = it.f ? `<span class="tag fr">${it.n?'Teil '+it.n+' · ':''}${esc(frName(it))}</span>` : '';
-  return `<div class="fyc" data-id="${esc(it.id)}"><div class="bg"></div>
+  const pu = knownPoster(it);
+  return `<div class="fyc" data-i="${i}" data-id="${esc(it.id)}"><div class="bg" ${pu ? `style="background-image:url('${esc(pu)}')"` : ''}></div>
     <div class="in">
       ${r.reason ? `<span class="reason">${esc(r.reason)}</span>` : ''}
       <div class="pwrap">${posterSlot(it)}</div>
@@ -969,34 +1061,69 @@ function fyCard(r){
       ${['loved','seen','disliked','later','dismissed'].map(k => `<button class="b-${k} ${s===k?'on':''}" data-s="${k}">${ICON[k]}<span>${{loved:'Gefeiert',seen:'Gesehen',disliked:'Meh',later:'Merken',dismissed:'Nö'}[k]}</span></button>`).join('')}
     </div></div>`;
 }
-let fyObs;
+/* „Für dich“ wie TikTok: immer nur die aktuelle Karte plus Nachbarn im Speicher (iPhone stürzt sonst bei vielen
+   großen Bildern ab), Wischen folgt dem Finger, schneller Wisch = nächste Karte, endlos neue Titel. */
+let fyIdx = 0, fyBusy = false, fyBusyT = 0;
+const fyH = () => $('#fy').clientHeight || innerHeight;
 function renderFY(keepPos){
   const box = $('#fy');
   $('#fywl b').textContent = Object.values(S.r).filter(r => r.s === 'later').length || '';
   const w = Object.values(S.r).filter(r => WATCH(r.s)).length;
   if (w < UNLOCK){
+    recs = [];
     box.innerHTML = `<div class="lock"><div class="ring">${w}/${UNLOCK}</div><h3>Erst ein bisschen swipen</h3><p>Markiere mindestens ${UNLOCK} Filme oder Serien als gesehen, dann wissen wir, was dir gefällt.</p><a class="btn" href="#entdecken" style="display:grid;place-items:center;text-decoration:none">Zum Entdecken</a></div>`;
     return;
   }
-  const top = box.scrollTop;
-  if (dirty || !recs.length) buildRecs();
-  box.innerHTML = recs.length ? recs.map(fyCard).join('') : `<div class="lock"><h3>Keine Empfehlungen übrig</h3><p>Du hast alles gesehen! Füge über die Suche mehr hinzu.</p></div>`;
-  if (keepPos) box.scrollTop = top;
-  fyObs?.disconnect();
-  fyObs = new IntersectionObserver(es => es.forEach(e => {
-    if (!e.isIntersecting) return;
-    const el = e.target; fyObs.unobserve(el);
-    fillPosters(el);
-    const it = item(el.dataset.id);
-    const wl = `<div class="prov"><a href="https://www.justwatch.com/de/Suche?q=${encodeURIComponent(it.t)}" target="_blank" rel="noopener">Wo läuft das?</a></div>`;
-    el.querySelector('.provslot').innerHTML = wl;
-    details(it).then(d => {
-      el.querySelector('.provslot').innerHTML = provHTML(d) || wl;
-      if (it.a?.length) el.querySelector('.cast').innerHTML = 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>';
-      if (it.p) el.querySelector('.plot').textContent = it.p;
-    }).catch(() => {});
-  }), {root:box, rootMargin:'100% 0px'});
-  box.querySelectorAll('.fyc').forEach(c => fyObs.observe(c));
+  if (!keepPos || !recs.length){ fyIdx = 0; buildRecs(0) }
+  else if (dirty) buildRecs(Math.min(recs.length, fyIdx + 3));
+  if (!recs.length){ box.innerHTML = `<div class="lock"><h3>Keine Empfehlungen übrig</h3><p>Du hast alles gesehen! Füge über die Suche mehr hinzu.</p></div>`; return }
+  fyIdx = Math.max(0, Math.min(fyIdx, recs.length - 1));
+  if (!box.querySelector('.fyc')) box.innerHTML = '';
+  fySync(true);
+}
+function fyMount(el){
+  fillPosters(el);
+  const it = item(el.dataset.id); if (!it) return;
+  const wl = `<div class="prov"><a href="https://www.justwatch.com/de/Suche?q=${encodeURIComponent(it.t)}" target="_blank" rel="noopener">Wo läuft das?</a></div>`;
+  el.querySelector('.provslot').innerHTML = wl;
+  details(it).then(d => {
+    if (!el.isConnected) return;
+    el.querySelector('.provslot').innerHTML = provHTML(d) || wl;
+    if (it.a?.length) el.querySelector('.cast').innerHTML = 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>';
+    if (it.p) el.querySelector('.plot').textContent = it.p;
+  }).catch(() => {});
+}
+function fyStates(el){ const s = st(el.dataset.id); el.querySelectorAll('.side button').forEach(b => b.classList.toggle('on', b.dataset.s === s)) }
+/* Nur Karten von fyIdx-1 bis fyIdx+2 existieren wirklich */
+function fySync(upd){
+  const box = $('#fy');
+  if (fyIdx >= recs.length - 6) fyMore();
+  const want = new Set();
+  for (let i = Math.max(0, fyIdx - 1); i <= Math.min(recs.length - 1, fyIdx + 2); i++) want.add(i);
+  box.querySelectorAll('.fyc').forEach(el => {
+    const i = +el.dataset.i;
+    if (!want.has(i) || recs[i]?.it.id !== el.dataset.id) el.remove();
+    else { want.delete(i); if (upd) fyStates(el) }
+  });
+  for (const i of want){ box.insertAdjacentHTML('beforeend', fyCard(recs[i], i)); fyMount(box.lastElementChild) }
+  fyLayout(0, false);
+  const r = recs[fyIdx]; if (r){ fySeen.add(r.it.id); markShown(r.it.id) }
+}
+function fyLayout(dy, anim){
+  const h = fyH();
+  $('#fy').querySelectorAll('.fyc').forEach(el => {
+    const p = +el.dataset.i - fyIdx;
+    el.style.transition = anim ? 'transform .38s cubic-bezier(.2,.8,.25,1)' : 'none';
+    el.style.transform = `translate3d(0,${p * h + dy}px,0)`;
+  });
+}
+function fyGo(dir){
+  const n = fyIdx + dir;
+  if (fyBusy || n < 0 || n >= recs.length){ fyLayout(0, true); return false }
+  fyBusy = true; fyIdx = n;
+  fyLayout(0, true);
+  clearTimeout(fyBusyT); fyBusyT = setTimeout(() => { fyBusy = false; fySync() }, 390);
+  return true;
 }
 $('#fy').addEventListener('click', e => {
   const m = e.target.closest('[data-more]'); if (m) return openDetail(item(m.dataset.more), m.closest('.fyc'));
@@ -1004,15 +1131,47 @@ $('#fy').addEventListener('click', e => {
   const card = b.closest('.fyc'), it = item(card.dataset.id), s = b.dataset.s;
   const now = st(it.id) === s ? null : s;
   setStatus(it, now); dirty = false;
-  card.querySelectorAll('.side button').forEach(x => x.classList.toggle('on', x.dataset.s === now));
+  fyStates(card);
   if (now){
     burst(b, now);
-    const next = card.nextElementSibling;
-    if (next) setTimeout(() => next.scrollIntoView({behavior:'smooth'}), 350);
+    if (+card.dataset.i === fyIdx) setTimeout(() => { if (+card.dataset.i === fyIdx) fyGo(1) }, 380);
     if (WATCH(now)) afterRate(it, now);
   }
   dirty = true;   // beim nächsten Öffnen neu berechnen
 });
+/* Wischen mit dem Finger (Handy) */
+{
+  const fy = $('#fy'); let down = false, drag = false, x0 = 0, y0 = 0, dy = 0, pid = null, hist = [], noClick = false;
+  fy.addEventListener('pointerdown', e => {
+    if (fyBusy || e.button > 0 || !fy.querySelector('.fyc')) return;
+    down = true; drag = false; x0 = e.clientX; y0 = e.clientY; dy = 0; pid = e.pointerId; hist = [[e.timeStamp, e.clientY]];
+  });
+  fy.addEventListener('pointermove', e => {
+    if (!down || e.pointerId !== pid) return;
+    const ddy = e.clientY - y0, ddx = e.clientX - x0;
+    if (!drag){
+      if (Math.abs(ddy) < 8){ if (Math.abs(ddx) > 14) down = false; return }
+      if (Math.abs(ddx) > Math.abs(ddy)){ down = false; return }
+      drag = true; try{ fy.setPointerCapture(pid) }catch{}
+    }
+    dy = ddy;
+    if ((dy < 0 && fyIdx >= recs.length - 1) || (dy > 0 && fyIdx <= 0)) dy *= .3;    // Gummiband am Anfang/Ende
+    hist.push([e.timeStamp, e.clientY]); if (hist.length > 5) hist.shift();
+    fyLayout(dy, false);
+  });
+  const end = e => {
+    if (!down || e.pointerId !== pid) return;
+    down = false;
+    if (!drag) return;
+    drag = false; noClick = true; setTimeout(() => noClick = false, 80);
+    const [ta, ya] = hist[0], v = (e.clientY - ya) / Math.max(1, e.timeStamp - ta), h = fyH();   // v in px/ms
+    const d = (dy < -h * .18 || v < -.4) ? 1 : (dy > h * .18 || v > .4) ? -1 : 0;
+    if (!d || !fyGo(d)) fyLayout(0, true);
+  };
+  fy.addEventListener('pointerup', end); fy.addEventListener('pointercancel', end);
+  fy.addEventListener('click', e => { if (noClick){ e.stopPropagation(); e.preventDefault() } }, true);
+  window.addEventListener('resize', () => { if (cur === 'fuerdich') fyLayout(0, false) });
+}
 
 /* ---------- Suche ---------- */
 let qTok = 0, qTimer;
@@ -1479,8 +1638,9 @@ function route(){
   const prev = cur; cur = v;
   $$('.view').forEach(x => x.classList.toggle('on', x.id === 'v-'+v));
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
+  placePill();
   if (v === 'entdecken'){ deckList = deckList.filter(x => !st(x.id)); fillDeck() }
-  if (v === 'fuerdich'){ if (prev !== v) $('#fy').scrollTop = 0; renderFY(); tmdbRecs() }
+  if (v === 'fuerdich'){ renderFY(); tmdbRecs() }
   if (v === 'suche') search($('#q').value);
   if (v === 'profil'){ if (prev !== v) $('#v-profil .scrollv').scrollTop = 0; renderProfile() }
 }
@@ -1598,6 +1758,53 @@ function reloadView(v, build){
     setTimeout(() => v.classList.remove('in'), 650);
   }, 220);
 }
+/* Tab-Leiste wie bei Apple: Glas-Kreis hinter dem aktiven Tab. Mit dem Finger rüberziehen und loslassen = Tab wechseln. */
+const nav = $('#nav'), pill = document.createElement('i');
+pill.className = 'npill'; nav.prepend(pill);
+$$('#nav a').forEach(a => a.draggable = false);
+nav.addEventListener('dragstart', e => e.preventDefault());
+let navDrag = null, navNoClick = false;
+const navTabs = () => $$('#nav a[data-v]');
+const pillBox = a => ({x: a.offsetLeft + 3, w: a.offsetWidth - 6});
+function setPill(x, w, drag){
+  pill.style.width = w + 'px';
+  pill.style.transform = `translateX(${x}px) scale(${drag ? '1.1,1.08' : '1'})`;
+}
+function placePill(){
+  const a = navTabs().find(x => x.dataset.v === cur); if (!a || !a.offsetWidth) return;
+  const b = pillBox(a); setPill(b.x, b.w, false);
+  if (!pill.classList.contains('ready')) requestAnimationFrame(() => requestAnimationFrame(() => pill.classList.add('ready')));
+}
+window.addEventListener('resize', placePill);
+const tabAt = x => { const ts = navTabs(); return ts.reduce((best, a) => { const c = a.offsetLeft + a.offsetWidth / 2, d = Math.abs(c - x); return d < best.d ? {a, d} : best }, {a:ts[0], d:Infinity}).a };
+nav.addEventListener('pointerdown', e => {
+  if (e.button > 0) return;
+  navDrag = {id:e.pointerId, x0:e.clientX, left:nav.getBoundingClientRect().left, on:false};
+});
+nav.addEventListener('pointermove', e => {
+  const d = navDrag; if (!d || d.id !== e.pointerId) return;
+  if (!d.on){ if (Math.abs(e.clientX - d.x0) < 8) return; d.on = true; try{ nav.setPointerCapture(e.pointerId) }catch{} nav.classList.add('dragging'); pill.classList.add('drag') }
+  const ts = navTabs(), first = pillBox(ts[0]), last = pillBox(ts[ts.length - 1]);
+  const x = e.clientX - d.left, w = first.w; d.last = e.clientX;
+  setPill(Math.max(first.x - 6, Math.min(last.x + 6, x - w / 2)), w, true);
+  const h = tabAt(x); ts.forEach(a => a.classList.toggle('hov', a === h));
+});
+const navEnd = e => {
+  const d = navDrag; if (!d || d.id !== e.pointerId) return;
+  navDrag = null;
+  if (!d.on) return;
+  navNoClick = true; setTimeout(() => navNoClick = false, 80);
+  nav.classList.toggle('dragging', false); pill.classList.toggle('drag', false);
+  const a = tabAt((e.type === 'pointercancel' ? d.last ?? e.clientX : e.clientX) - d.left); navTabs().forEach(x => x.classList.toggle('hov', false));
+  if (a && a.dataset.v !== cur){
+    if (a.dataset.v === 'entdecken') popBurst(a);
+    if (a.dataset.v === 'fuerdich') ticketTear(a);
+    location.hash = a.dataset.v;
+  }
+  else placePill();
+};
+nav.addEventListener('pointerup', navEnd); nav.addEventListener('pointercancel', navEnd);
+nav.addEventListener('click', e => { if (navNoClick){ e.preventDefault(); e.stopImmediatePropagation() } }, true);
 /* Aktiven Tab nochmal antippen = neu laden (wie bei TikTok/Instagram) */
 $('#nav').addEventListener('click', e => {
   const a = e.target.closest('a[data-v]');
@@ -1615,51 +1822,24 @@ $('#nav').addEventListener('click', e => {
       return deckList.slice(0, 2);
     });
   }
-  if (cur === 'fuerdich') reloadView($('#v-fuerdich'), () => { const fy = $('#fy'), i = Math.round(fy.scrollTop / fy.clientHeight); recs.slice(0, i + 3).forEach(r => fySeen.add(r.it.id)); dirty = true; renderFY(); $('#fy').scrollTop = 0; tmdbRecs(); return recs.slice(0, 2).map(r => r.it) });
+  if (cur === 'fuerdich') reloadView($('#v-fuerdich'), () => { recs.slice(0, fyIdx + 2).forEach(r => fySeen.add(r.it.id)); renderFY(); tmdbRecs(); return recs.slice(0, 2).map(r => r.it) });
   if (cur === 'suche'){ $('#results').scrollTo({top:0, behavior:'smooth'}); $('#q').focus() }
   if (cur === 'profil') $('#v-profil .scrollv').scrollTo({top:0, behavior:'smooth'});
 });
-/* Für dich am Computer: eine Karte pro Mausrad-Bewegung, wie TikTok */
+/* Für dich am Computer: eine Karte pro Mausrad-Bewegung / Pfeiltaste, wie TikTok */
 {
-  const fy = $('#fy'); let acc = 0, lock = false, accT;
-  const ease = t => 1 - Math.pow(1 - t, 4);   // schnell los, weich auslaufen – wie TikTok
-  const go = dir => {
-    const h = fy.clientHeight, i = Math.round(fy.scrollTop / h) + dir;
-    const max = fy.children.length - 1;
-    if (i < 0 || i > max) return;
-    lock = true;
-    const from = fy.scrollTop, to = i * h, t0 = performance.now(), dur = 460;
-    fy.style.scrollSnapType = 'none';
-    const step = now => {
-      const t = Math.min(1, (now - t0) / dur);
-      fy.scrollTop = from + (to - from) * ease(t);
-      if (t < 1) requestAnimationFrame(step);
-      else { fy.scrollTop = to; fy.style.scrollSnapType = ''; setTimeout(() => { lock = false; acc = 0 }, 120) }
-    };
-    requestAnimationFrame(step);
-  };
-  // Tiefe: die Karte, die rausgeht, wird minimal kleiner und dunkler
-  let raf = 0;
-  fy.addEventListener('scroll', () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0;
-    const h = fy.clientHeight, top = fy.scrollTop, i0 = Math.floor(top / h);
-    for (const i of [i0 - 1, i0, i0 + 1]){
-      const c = fy.children[i]; if (!c || !c.classList.contains('fyc')) continue;
-      const p = (i * h - top) / h;  // 0 = genau im Bild, -1 = oben raus, 1 = unten
-      const inner = c.querySelector('.in');
-      if (inner){ const q = Math.min(1, Math.abs(p)); inner.style.transform = p < 0 ? `scale(${1 - q * .07}) translateY(${q * 40}px)` : ''; inner.style.opacity = p < 0 ? 1 - q * .55 : '' }
-    }
-  }) }, {passive:true});
+  const fy = $('#fy'); let acc = 0, accT;
   fy.addEventListener('wheel', e => {
     if (e.ctrlKey) return;
     e.preventDefault();
-    if (lock) return;
+    if (fyBusy) return;
     acc += e.deltaY; clearTimeout(accT); accT = setTimeout(() => acc = 0, 180);
-    if (Math.abs(acc) > 60){ const d = Math.sign(acc); acc = 0; go(d) }
+    if (Math.abs(acc) > 60){ const d = Math.sign(acc); acc = 0; fyGo(d) }
   }, {passive:false});
   document.addEventListener('keydown', e => {
     if (cur !== 'fuerdich' || detIt || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
-    if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' '){ e.preventDefault(); if (!lock) go(1) }
-    if (e.key === 'ArrowUp' || e.key === 'PageUp'){ e.preventDefault(); if (!lock) go(-1) }
+    if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' '){ e.preventDefault(); fyGo(1) }
+    if (e.key === 'ArrowUp' || e.key === 'PageUp'){ e.preventDefault(); fyGo(-1) }
   });
 }
 window.addEventListener('hashchange', route);
@@ -1701,6 +1881,8 @@ $('#aform').onsubmit = async e => {
     $('#apw').value = '';
     hideAuth(); renderAcct();
     await syncFromCloud();
+    if (Object.keys(S.r).length && !S.intro){ S.intro = true; save() }   // bestehendes Konto: kein Tutorial mehr
+    if (!S.intro) showIntro();
   }catch(err){ authMsg(err.message) }
   finally{ btn.disabled = false; btn.classList.remove('busy') }
 };
@@ -1720,23 +1902,29 @@ $('#alogin').onclick = () => { closeSheet(); authMode = 'in'; showAuth() };
 $('#alogout').onclick = async () => {
   await cloudPushNow().catch(() => {});
   try{ if (AUTH) await sbAuth('logout', {}, AUTH.at) }catch{}
-  AUTH = null; store.set('fs_auth', null); delete S.syncAt; S.authSkip = false; store.set('fs_state', S);
+  AUTH = null; store.set('fs_auth', null); idb.set('auth', null); delete S.syncAt; S.authSkip = false; store.set('fs_state', S);
   closeSheet(); renderAcct(); showAuth();
 };
 renderAcct();
 
-/* Start: Tutorial nur beim allerersten Mal (erst nachdem eine Sicherung ggf. zurückgeholt wurde), danach Login */
-Promise.all([Promise.race([bkReady, new Promise(r => setTimeout(r, 1500))]), authFromLink]).then(() => {
-  renderAcct();
+/* Start: wer angemeldet ist, bleibt angemeldet. Login nur ohne Konto, Tutorial nur bei ganz neuen Nutzern. */
+function showIntro(){
+  if (!$('#iname').value) $('#iname').value = S.profile.name || '';
+  $('#intro').hidden = false;
+  $('#istart').onclick = () => {
+    S.intro = true; S.profile.name = $('#iname').value.trim() || S.profile.name; save();
+    $('#intro').hidden = true; updateCount(); renderProfile();
+    if (needAuth()) showAuth();
+  };
+}
+const startReady = Promise.all([Promise.race([bkReady, new Promise(r => setTimeout(r, 1500))]), authFromLink.catch(() => {}), Promise.race([idbRestore, new Promise(r => setTimeout(r, 1500))])]);
+startReady.then(() => {
+  renderAcct(); updateCount();
+  if (idbRestore.n){ resetFr(); dirty = true; route() }   // zurückgeholte Bewertungen sofort berücksichtigen
   if (sessionStorage.getItem('fs_confirmed')){ sessionStorage.removeItem('fs_confirmed'); toast('E-Mail bestätigt – du bist angemeldet ✓') }
-  if (!S.intro){
-    $('#intro').hidden = false;
-    $('#istart').onclick = () => {
-      S.intro = true; S.profile.name = $('#iname').value.trim() || S.profile.name; save();
-      $('#intro').hidden = true; updateCount();
-      if (needAuth()) showAuth();
-    };
-  } else if (needAuth()) showAuth();
+  if (AUTH || Object.keys(S.r).length) S.intro = true;
+  if (needAuth()) showAuth();
+  else if (!S.intro) showIntro();
   if (AUTH) syncFromCloud();
 });
 /* Als App installierbar (Startbildschirm), offline-fähig */
