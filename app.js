@@ -22,8 +22,11 @@ const store = {
   set(k, v){
     const s = JSON.stringify(v);
     try{ localStorage.setItem(k, s) }
-    catch{ // Speicher voll: zuerst die Caches (Cover, TMDB) opfern, nie Bewertungen oder Login
-      try{ ['fs_tmdb','fs_posters'].forEach(x => x !== k && localStorage.removeItem(x)); localStorage.setItem(k, s) }catch{} }
+    catch{ // Speicher voll: zuerst Caches opfern (Cover-Adressen ganz zuletzt), nie Bewertungen oder Login
+      for (const x of ['fs_tmdb','fs_people','fs_fresh','fs_pjw','fs_posters']){
+        if (x === k) continue;
+        try{ localStorage.removeItem(x); localStorage.setItem(k, s); return }catch{}
+      } }
   }
 };
 /* Zweiter, absturzsicherer Speicher (IndexedDB). iOS verliert bei einem Absturz der Web-App manchmal
@@ -45,6 +48,7 @@ const pushBackup = () => { if (!BACKUP) return; clearTimeout(bkT); bkT = setTime
 let idbT = 0;
 const idbSave = () => { clearTimeout(idbT); idbT = setTimeout(() => idb.set('state', JSON.parse(JSON.stringify(S))), 400) };
 const save = () => { store.set('fs_state', S); idbSave(); pushBackup(); cloudPush() };
+const touchP = f => { (S.pAt ||= {})[f] = Date.now() };   // Profil-Feld geändert (für den Abgleich zwischen Geräten)
 const bkReady = !BACKUP ? Promise.resolve() : fetch('/api/backup').then(r => r.ok ? r.json() : null).then(b => {
   const nb = Object.keys(b?.r || {}).length, nl = Object.keys(S.r).length;
   if (b && nb > 0 && (nl === 0 || nl < nb * .5)){
@@ -105,6 +109,7 @@ const idbRestore = (async () => {
     if (s.fAsk) S.fAsk = Object.assign({}, s.fAsk, S.fAsk);
     if (n || !store.get('fs_state', null)) store.set('fs_state', S);
     if (n) idbRestore.n = n;
+    if (n && window.fsStarted){ resetFr(); dirty = true; route() }   // kam erst nach dem Start → Feeds trotzdem bereinigen
   }
   idbSave();
 })().catch(() => {});
@@ -148,13 +153,17 @@ function mergeState(c){
   if (c.fAsk) S.fAsk = Object.assign({}, c.fAsk, S.fAsk);
   if (c.likes){ S.likes ||= {}; for (const [id, t] of Object.entries(c.likes)) if (Math.abs(t) > Math.abs(S.likes[id] || 0)) S.likes[id] = t }
   if (typeof migrateLater === 'function') migrateLater();
-  if (c.profile?.favs?.length && !S.profile.favs?.length) S.profile.favs = c.profile.favs;
-  if (c.profile?.favG?.length && !S.profile.favG?.length) S.profile.favG = c.profile.favG;
   for (const [id, x] of Object.entries(c.items || {})) if (!S.items[id]){ S.items[id] = x }
+  // Profil: pro Feld gewinnt die neuere Änderung. Früher wurde ein geleertes Feld (z. B. Lieblingsfilme)
+  // immer wieder aus der Cloud aufgefüllt – deshalb kam ein entfernter Film ständig zurück.
   if (c.profile){
-    if (!S.profile.name && c.profile.name) S.profile.name = c.profile.name;
-    if (!S.profile.avatar && c.profile.avatar) S.profile.avatar = c.profile.avatar;
-    if (!S.profile.subs?.length && c.profile.subs?.length) S.profile.subs = c.profile.subs;
+    S.pAt ||= {};
+    for (const f of ['favs','favS','favG','subs','name','avatar']){
+      const cv = c.profile[f], ct = c.pAt?.[f] || 0, lt = S.pAt[f] || 0;
+      const empty = v => !v || (Array.isArray(v) && !v.length);
+      if (ct > lt){ S.profile[f] = cv; S.pAt[f] = ct }
+      else if (!ct && !lt && empty(S.profile[f]) && !empty(cv)) S.profile[f] = cv;
+    }
   }
   if (c.intro) S.intro = true;
   return n;
@@ -172,9 +181,15 @@ async function syncFromCloud(){
   }catch(e){ /* offline – später nochmal */ }
 }
 const PC = store.get('fs_posters', {});      // Cover-Cache
-const TM = store.get('fs_tmdb', {});         // TMDB-Zuordnung & Details
-const savePC = () => store.set('fs_posters', PC);
-const saveTM = () => { const ks = Object.keys(TM); if (ks.length > 700) ks.slice(0, ks.length - 600).forEach(k => delete TM[k]); store.set('fs_tmdb', TM) };
+const TM = store.get('fs_tmdb', {});         // TMDB/JustWatch-Details – liegen jetzt in IndexedDB (localStorage war zu klein)
+let pcT = 0; const savePC = () => { clearTimeout(pcT); pcT = setTimeout(() => store.set('fs_posters', PC), 500) };
+const tmReady = idb.get('tmdb').then(v => { if (v) for (const k in v) if (!(k in TM)) TM[k] = v[k] }).catch(() => {});
+let tmT = 0;
+const saveTM = () => { clearTimeout(tmT); tmT = setTimeout(() => tmReady.then(() => {
+  const ks = Object.keys(TM); if (ks.length > 700) ks.slice(0, ks.length - 600).forEach(k => delete TM[k]);
+  idb.set('tmdb', JSON.parse(JSON.stringify(TM)));
+}), 1000) };
+if (localStorage.getItem('fs_tmdb')){ localStorage.removeItem('fs_tmdb'); saveTM() }
 
 const CAT = new Map(CATALOG.map(i => [i.id, i]));
 const POOL = new Map();                       // TMDB-Trends & Empfehlungen (nicht gespeichert)
@@ -239,52 +254,138 @@ async function wdImage(qid){
 }
 // fehlgeschlagene Cover einmalig neu versuchen (neue Quellen)
 if (!localStorage.getItem('fs_pcv3')){ for (const k in PC) if (!PC[k]) delete PC[k]; savePC(); localStorage.setItem('fs_pcv3','1') }
-function poster(it){ return posterRaw(it).then(smallImg) }
+/* Scharfe Cover von JustWatch (bis 718 px statt der kleinen Wikipedia-Bilder).
+   Bis zu 8 Titel in einer Anfrage, 3 Anfragen gleichzeitig → auch bei schlechtem Netz schnell. */
+const JWP = store.get('fs_pjw', {});                 // id → wann JustWatch kein Cover hatte (14 Tage nicht neu fragen)
+let jwpS = 0; const saveJWP = () => { clearTimeout(jwpS); jwpS = setTimeout(() => store.set('fs_pjw', JWP), 800) };
+const isHQ = u => !!u && (u.includes('{profile}') || u.includes('image.tmdb.org'));
+const jwTry = it => !(JWP[it.id] > Date.now() - 14 * 864e5) && (!JW_OFF || !!S.key);
+const JWQP = 'objectType content(country:$c,language:$l){title originalTitle originalReleaseYear externalIds{wikidataId} posterUrl}';
+function jwPick(it, edges){
+  const qid = it.id.startsWith('wd:') ? it.id.slice(3) : null, tv = it.k === 'tv';
+  const names = [it.t, it.o].filter(Boolean).map(norm);
+  let best = null, bs = 0;
+  for (const {node:n} of edges || []){
+    const ct = n.content || {}, ty = n.objectType === 'SHOW';
+    let sc = 0;
+    if (qid && ct.externalIds?.wikidataId === qid) sc = 10;
+    else {
+      if (!names.includes(norm(ct.title || '')) && !names.includes(norm(ct.originalTitle || ''))) continue;
+      if (it.k && ty !== tv) continue;
+      if (it.y && ct.originalReleaseYear && Math.abs(ct.originalReleaseYear - it.y) > 1) continue;
+      sc = 5 + (it.y === ct.originalReleaseYear ? 1 : 0);
+    }
+    if (sc > bs){ bs = sc; best = n }
+  }
+  return best;
+}
+const jwImg = p => p ? 'https://images.justwatch.com' + p.replace('{format}', 'webp') : null;
+let jwpQ = [], jwpT = 0, jwpRun = 0;
+function jwPoster(it){
+  const qs = [...new Set([it.t, it.o].filter(Boolean))];
+  return new Promise(res => {
+    jwpQ.push({it, q:qs.shift(), rest:qs, res});
+    clearTimeout(jwpT);
+    if (jwpQ.length >= 8) jwpFlush(); else jwpT = setTimeout(jwpFlush, 25);
+  });
+}
+async function jwpFlush(){
+  if (!jwpQ.length) return;
+  if (jwpRun >= 3) return;                            // läuft gerade voll – geht weiter, sobald eine Anfrage fertig ist
+  const batch = jwpQ.splice(0, 8);
+  jwpRun++;
+  try{
+    const query = `query($c:Country!,$l:Language!){${batch.map((b, i) => `a${i}:popularTitles(country:$c,first:5,filter:{searchQuery:${JSON.stringify(b.q)}}){edges{node{${JWQP}}}}`).join(' ')}}`;
+    const d = (await jwFetch(JSON.stringify({query, variables:{c:'DE', l:'de'}})))?.data || {};
+    batch.forEach((b, i) => {
+      const u = jwImg(jwPick(b.it, d['a' + i]?.edges)?.content?.posterUrl);
+      if (u) return b.res(u);
+      if (b.rest.length){ b.q = b.rest.shift(); jwpQ.unshift(b); return }   // mit Originaltitel nochmal
+      b.res(null);
+    });
+  }catch{ batch.forEach(b => b.res(undefined)) }      // Netzfehler → später nochmal
+  finally{ jwpRun--; if (jwpQ.length) jwpFlush() }
+}
+const posterKnown = it => it.poster || PC[it.id] || null;
+function poster(it, big = true){ return posterRaw(it).then(u => smallImg(u, big)) }
 function posterRaw(it){
+  if (!it) return Promise.resolve(null);
   if (it.poster) return Promise.resolve(it.poster);
-  if (it.id in PC && (PC[it.id] || !S.key)) return Promise.resolve(PC[it.id] || null);
+  const c = PC[it.id];
+  if (isHQ(c)) return Promise.resolve(c);
+  const tryJW = jwTry(it);
+  if (c !== undefined && !tryJW) return Promise.resolve(c || null);
   if (inflight[it.id]) return inflight[it.id];
   return inflight[it.id] = (async () => {
     let u = null;
     try{
-      if (S.key){ try{ u = (await details(it))?.poster || null }catch{} }
+      if (S.key){ try{ u = (await detailsBase(it))?.poster || null }catch{} }   // mit TMDB-Schlüssel: scharfe TMDB-Cover
+      if (!u && tryJW && !JW_OFF){
+        const j = await jwPoster(it);
+        if (j) u = j; else if (j === null){ JWP[it.id] = Date.now(); saveJWP() }
+      }
+      if (!u && c !== undefined) return c || null;     // altes (kleineres) Cover behalten
       if (!u && it.k === 'tv') u = await tvmazeImg(it.o || it.t);
       else if (!u && it.w) u = await wikiThumb(it.w);
       if (!u && it.dw) u = await wikiThumb(it.dw, 'https://de.wikipedia.org');
       if (!u) u = await wikiFind(it.o || it.t, it.y, it.k === 'tv');
       if (!u && it.id.startsWith('wd:')) u = await wdImage(it.id.slice(3));
-    }catch{ return null }        // Netzfehler: nicht cachen
+    }catch{ delete inflight[it.id]; return null }        // Netzfehler: nicht cachen
     PC[it.id] = u || ''; savePC();
     return u;
   })();
 }
 const hue = s => [...String(s)].reduce((h,c) => (h*31 + c.charCodeAt(0)) % 360, 7);
 const phHTML = (it, cls='ph') => `<div class="${cls} phx" style="--h1:${hue(it.t)};--h2:${(hue(it.t)+50)%360}"><small>${esc(it.k==='tv'?'SERIE':'FILM')}${it.y?' · '+esc(it.y):''}</small><b>${esc(it.t)}</b><i>FilmSwipe</i></div>`;
-/* Elemente mit data-pid bekommen ihr Cover nachgeladen */
+const phCls = cls => cls === 'poster' ? 'ph' : cls + ' ph';
+const setBg = (img, u, force) => { const bg = img.closest('.cardx,.fyc')?.querySelector('.bg'); if (bg && (force || !bg.style.backgroundImage)) bg.style.backgroundImage = `url("${u}")` };
+/* Elemente mit data-pid (Lade-Schimmer) bekommen ihr Cover nachgeladen, Bilder mit data-up werden schärfer */
 function fillPosters(root){
   root.querySelectorAll('[data-pid]').forEach(el => {
-    const it = item(el.dataset.pid); el.removeAttribute('data-pid'); if (!it) return;
-    poster(it).then(u => {
-      if (!u) return;
-      const img = new Image(); img.alt = ''; img.className = el.dataset.cls || 'poster'; img.referrerPolicy = 'no-referrer'; img.draggable = false;
-      img.onload = () => { el.replaceWith(img); const bg = img.closest('.cardx,.fyc')?.querySelector('.bg'); if (bg && !bg.style.backgroundImage) bg.style.backgroundImage = `url("${u}")`; };
+    const it = item(el.dataset.pid), cls = el.dataset.cls || 'poster'; el.removeAttribute('data-pid'); if (!it) return;
+    const none = () => { if (el.isConnected) el.outerHTML = phHTML(it, phCls(cls)) };
+    poster(it, el.dataset.sz || cls === 'poster').then(u => {
+      if (!el.isConnected) return;
+      if (!u) return none();
+      const img = new Image(); img.alt = ''; img.className = cls + ' fin'; img.referrerPolicy = 'no-referrer'; img.draggable = false;
+      img.onload = () => { if (el.isConnected){ el.replaceWith(img); setBg(img, u) } };
+      img.onerror = none;
       img.src = u;
     });
   });
+  root.querySelectorAll('img[data-up]').forEach(img => {
+    const it = item(img.dataset.up); img.removeAttribute('data-up'); if (!it) return;
+    posterRaw(it).then(raw => {
+      if (!isHQ(raw)) return;
+      const u = smallImg(raw, img.closest('.dhimg') ? 'xl' : img.classList.contains('poster'));
+      const pre = new Image(); pre.referrerPolicy = 'no-referrer';
+      pre.onload = () => { if (img.isConnected){ img.src = u; setBg(img, u, true) } };
+      pre.src = u;
+    });
+  });
 }
-/* Wikimedia-Originale können 4000+ Pixel groß sein → auf 960 px verkleinert laden (spart viel Arbeitsspeicher) */
+/* Vorladen: Cover-Adressen (und auf Wunsch die Bilder) holen, bevor man hinschaut */
+function warmPosters(list, big, imgs = true){
+  for (const it of list) if (it) poster(it, big).then(u => { if (u && imgs){ const i = new Image(); i.referrerPolicy = 'no-referrer'; i.src = u } });
+}
+/* Wikimedia-Originale können 4000+ Pixel groß sein → auf 960 px verkleinert laden (spart viel Arbeitsspeicher).
+   JustWatch: groß 592 px (Swipe-Karten, Details), klein 332 px (Raster, Liste) */
 const WMH = {commons:'commons.wikimedia.org', en:'en.wikipedia.org', de:'de.wikipedia.org'};
-function smallImg(u){
-  if (!u || !u.includes('upload.wikimedia.org')) return u;
+function smallImg(u, big = true){
+  if (!u) return u;
+  if (u.includes('{profile}')) return u.replace('{profile}', big === 'xl' ? 's718' : big ? 's592' : 's332');
+  if (u.includes('image.tmdb.org')) return big === 'xl' ? u.replace('/w500/', '/w780/') : big ? u : u.replace('/w500/', '/w342/');
+  if (!u.includes('upload.wikimedia.org')) return u;
   const t = u.match(/^(.*\/thumb\/.*\/)(\d+)px-([^/]+)$/);
   if (t) return +t[2] > 960 ? `${t[1]}960px-${t[3]}` : u;
   const m = u.match(/^https:\/\/upload\.wikimedia\.org\/wikipedia\/(commons|en|de)\/[0-9a-f]\/[0-9a-f]{2}\/([^/?#]+)$/);
   return m ? `https://${WMH[m[1]]}/wiki/Special:FilePath/${m[2]}?width=960` : u;
 }
-const knownPoster = it => smallImg(it.poster || PC[it.id] || null);
-const posterSlot = (it, cls='poster') => { const u = knownPoster(it);
-  return u ? `<img class="${cls}" src="${esc(u)}" alt="" referrerpolicy="no-referrer" draggable="false" decoding="sync">`
-           : `<div data-pid="${esc(it.id)}" data-cls="${cls}" style="display:contents">${phHTML(it, cls==='poster'?'ph':cls+' ph')}</div>` };
+const knownPoster = (it, big = true) => smallImg(posterKnown(it), big);
+/* Bild sofort, solange es lädt: Schimmer wie bei TikTok statt grauer Fläche */
+const posterSlot = (it, cls='poster', sz) => { const big = sz || cls === 'poster', raw = posterKnown(it), u = smallImg(raw, big);
+  return u ? `<img class="${cls} ld" src="${esc(u)}" alt="" referrerpolicy="no-referrer" draggable="false"${cls === 'gimg' ? ' loading="lazy"' : ''} onload="this.classList.add('ok')"${!isHQ(raw) && jwTry(it) ? ` data-up="${esc(it.id)}"` : ''}>`
+           : `<div data-pid="${esc(it.id)}" data-cls="${cls}"${sz ? ` data-sz="${sz}"` : ''} class="${phCls(cls)} skel"></div>` };
 
 /* ---------- TMDB (optional) ---------- */
 const TMDB_GENRES = {28:['Action'],12:['Abenteuer'],16:['Animation'],35:['Komödie'],80:['Krimi'],99:['Doku'],18:['Drama'],10751:['Familie'],14:['Fantasy'],36:['Historie'],27:['Horror'],10402:['Musical'],9648:['Mystery'],10749:['Romantik'],878:['Sci-Fi'],53:['Thriller'],10752:['Krieg'],37:['Western'],10759:['Action','Abenteuer'],10765:['Sci-Fi','Fantasy'],10762:['Familie'],10768:['Krieg'],10764:['Reality'],10767:['Talk'],10763:['News'],10766:['Drama']};
@@ -325,40 +426,34 @@ async function tmdbId(it){
 /* Wo läuft der Film? Ohne Schlüssel direkt bei JustWatch (Deutschland), mit Links in die Apps.
    Dazu die komplette Besetzung mit Rollen. */
 const JWAPI = 'https://apis.justwatch.com/graphql';
-const JWQ = `query($c:Country!,$l:Language!,$q:String!){popularTitles(country:$c,first:6,filter:{searchQuery:$q}){edges{node{objectType content(country:$c,language:$l){title originalTitle originalReleaseYear externalIds{wikidataId} credits(role:ACTOR){name characterName}} offers(country:$c,platform:WEB){monetizationType presentationType standardWebURL package{clearName technicalName icon(profile:S100)}}}}}}`;
+const JWQ = `query($c:Country!,$l:Language!,$q:String!){popularTitles(country:$c,first:6,filter:{searchQuery:$q}){edges{node{objectType content(country:$c,language:$l){title originalTitle originalReleaseYear externalIds{wikidataId} posterUrl credits(role:ACTOR){name characterName}} offers(country:$c,platform:WEB){monetizationType presentationType standardWebURL package{clearName technicalName icon(profile:S100)}}}}}}`;
 const JWMEM = new Map(), JWRUN = new Map();
+let JW_OFF = false;   // JustWatch nimmt von dieser Adresse keine Anfragen an → nicht ständig neu versuchen
+async function jwFetch(body){
+  if (JW_OFF) throw new Error('jw off');
+  try{
+    const r = await fetch(JWAPI, {method:'POST', headers:{'content-type':'application/json'}, body});
+    if (!r.ok) throw new Error('jw ' + r.status);
+    return await r.json();
+  }catch(e){ if (e instanceof TypeError && navigator.onLine !== false) JW_OFF = true; throw e }
+}
 function jwInfo(it, full){
   const key = 'jw:' + it.id, c = TM[key];
   if (JWMEM.has(it.id)) return Promise.resolve(JWMEM.get(it.id));
   if (!full && c && Date.now() - c.at < 2 * 864e5) return Promise.resolve(c.none ? null : c);
   if (JWRUN.has(it.id)) return JWRUN.get(it.id);
   const p = (async () => {
-    const qid = it.id.startsWith('wd:') ? it.id.slice(3) : null, tv = it.k === 'tv';
-    const names = [it.t, it.o].filter(Boolean).map(norm);
-    const pick = edges => {
-      let best = null, bs = 0;
-      for (const {node:n} of edges){
-        const ct = n.content || {}, ty = n.objectType === 'SHOW';
-        let sc = 0;
-        if (qid && ct.externalIds?.wikidataId === qid) sc = 10;
-        else {
-          if (!names.includes(norm(ct.title || '')) && !names.includes(norm(ct.originalTitle || ''))) continue;
-          if (it.k && ty !== tv) continue;
-          if (it.y && ct.originalReleaseYear && Math.abs(ct.originalReleaseYear - it.y) > 1) continue;
-          sc = 5 + (it.y === ct.originalReleaseYear ? 1 : 0);
-        }
-        if (sc > bs){ bs = sc; best = n }
-      }
-      return best;
-    };
+    const qid = it.id.startsWith('wd:') ? it.id.slice(3) : null;
+    const pick = edges => jwPick(it, edges);
     let node = null;
     for (const q of [...new Set([it.t, it.o].filter(Boolean))]){
-      const r = await fetch(JWAPI, {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({query:JWQ, variables:{c:'DE', l:'de', q}})});
-      if (!r.ok) throw new Error('jw ' + r.status);
-      node = pick((await r.json()).data?.popularTitles?.edges || []);
+      const j = await jwFetch(JSON.stringify({query:JWQ, variables:{c:'DE', l:'de', q}}));
+      node = pick(j?.data?.popularTitles?.edges || []);
       if (node) break;
     }
     if (!node){ TM[key] = {at:Date.now(), none:1}; saveTM(); return null }
+    const pu = jwImg(node.content?.posterUrl);
+    if (pu && !it.poster && !isHQ(PC[it.id])){ PC[it.id] = pu; savePC() }
     const T = {FLATRATE:'abo', FREE:'gratis', ADS:'gratis', RENT:'leihen', BUY:'kaufen'};
     const seen = new Set(), provs = [];
     for (const o of node.offers || []){
@@ -668,6 +763,16 @@ function introPlot(t){
   return plotCut([ss.filter(s => !META_RE.test(s)).join('')]);
 }
 /* Details ohne Schlüssel: Schauspieler (Wikidata) + Handlung (Wikipedia) */
+function primeIt(it){
+  const d = TM['w2:' + it.id];
+  if (d){
+    if (!it.a?.length && d.cast?.length) it.a = d.cast.slice(0, 3);
+    if (d.plot && (CAT.has(it.id) ? !it.p : (d.pv || 0) > (it.pv || 0))){ it.p = d.plot; it.pv = d.pv }
+  }
+  const t = TM['d:' + it.id];
+  if (t){ if (!it.a?.length && t.cast?.length) it.a = t.cast.slice(0, 3); if (t.plot && !it.p) it.p = t.plot }
+  return it;
+}
 async function wdEnrich(it){
   const key = 'w2:' + it.id;
   if (TM[key]) return apply(TM[key]);
@@ -711,7 +816,7 @@ function taste(){
   const gw = {}, aw = {}, yw = {}, kw = {}; let nY = 0;
   for (const [id, r] of Object.entries(S.r)){
     const it = item(id); if (!it) continue;
-    const w = ({loved:3, seen:1.5, disliked:-.8, notseen:-.15, dismissed:-1, later:1}[r.s] || 0) * (S.profile.favs?.includes(id) ? 2 : 1);
+    const w = ({loved:3, seen:1.5, disliked:-.8, notseen:-.15, dismissed:-1, later:1}[r.s] || 0) * (S.profile.favs?.includes(id) || S.profile.favS?.includes(id) ? 2 : 1);
     (it.g||[]).forEach(g => gw[g] = (gw[g]||0) + w);
     if (r.s === 'loved' || r.s === 'seen') (it.a||[]).forEach(a => aw[a] = (aw[a]||0) + (r.s==='loved'?2:1));
     // In welchen Jahren schaut die Person? (gesehen = ja, nicht gesehen = eher nicht)
@@ -779,6 +884,7 @@ const isRatedDup = (it, ks) => it.y && (ks.has(norm(it.o || it.t) + '|' + it.y) 
 let deckList = [], history = [], dirty = true, cur = '', riseNext = false;
 const skipped = new Set();
 
+const knownTitle = it => CAT.has(it.id) || popW(it) >= .4;
 function discoverScore(it, T){
   if (it.y > new Date().getFullYear()) return 0;              // noch nicht erschienen
   // Ziel: Titel zeigen, bei denen man raten würde „könnte er gesehen haben“ –
@@ -787,7 +893,7 @@ function discoverScore(it, T){
   const kf = (T.kw[it.k] || 0) / Math.max(1, (T.kw.movie || 0) + (T.kw.tv || 0));  // Filme vs. Serien
   let s = .4 + affinity(it, T) * .8 + yf * .9 + kf * .3;
   s += popW(it) * 2.2 + (isNew(it) ? .2 : 0);                 // Bekanntes zuerst, Neues leicht vorne
-  s += hype(it) * 2.4;                                         // gerade angesagt (TikTok, Kino, Streaming-Hits)
+  s += hype(it) * .8;                                          // gerade angesagt – leicht, die meisten Hypes gehören zu „Für dich“
   if (T.aw && (it.a||[]).some(a => T.aw[a] >= 2)) s += .5;    // Lieblingsschauspieler
   const si = seriesInfo(it);
   if (it.f){
@@ -797,17 +903,22 @@ function discoverScore(it, T){
   }
   const sd = shownDays(it, 'd');               // schon mal gefragt, aber nicht bewertet → monatelang andere zuerst
   if (sd < 30) s *= .01; else if (sd < 120) s *= .2;
+  // Entdecken = Bekanntes bewerten. Unbekanntes gehört zu „Für dich“ und kommt hier nur, wenn sonst nichts mehr übrig ist.
+  if (!knownTitle(it)) s *= .05;
+  if (it.y >= new Date().getFullYear()) s *= .3;   // ganz neu → hat man meist noch nicht gesehen, kommt bei „Für dich“
+  if (shownDays(it, 'f') < 60) s *= .02;      // lief schon bei „Für dich“ → hier nicht nochmal
   return s * (.55 + Math.random() * .9);
 }
 function nextCandidates(n){
-  const T = taste(), inDeck = new Set(deckList.map(x => x.id));
+  const T = taste(), inDeck = new Set(deckList.map(x => x.id)), inFy = new Set(Object.values(FYS).concat({recs}).flatMap(o => (o.recs || []).map(r => r.it.id)));
   // Reihen, nach denen schon gefragt wurde, tauchen hier nicht nochmal auf
   const ks = ratedKeys();
-  const all = [...CATALOG, ...POOL.values()].filter(it => !st(it.id) && !liked(it.id) && !inDeck.has(it.id) && !skipped.has(it.id) && !(it.f && S.fAsk?.[it.f]) && !isRatedDup(it, ks));
+  const all = [...CATALOG, ...POOL.values()].filter(it => !st(it.id) && !liked(it.id) && !inDeck.has(it.id) && !inFy.has(it.id) && !skipped.has(it.id) && !(it.f && S.fAsk?.[it.f]) && !isRatedDup(it, ks));
   return all.map(it => [discoverScore(it, T), it]).sort((a,b) => b[0]-a[0]).slice(0, n).map(x => x[1]);
 }
+const DECK_N = 5;          // 5 Karten im Voraus → Cover sind schon geladen, bevor man hinkommt
 function fillDeck(){
-  while (deckList.length < 3){
+  while (deckList.length < DECK_N){
     const [c] = nextCandidates(1);
     if (!c) break;
     deckList.push(c);
@@ -815,6 +926,7 @@ function fillDeck(){
   renderDeck();
 }
 function cardHTML(it, back){
+  primeIt(it);
   const si = seriesInfo(it);
   const fr = it.f ? `<span class="tag fr">${it.n ? 'Teil '+it.n+' · ' : ''}${esc(frName(it))}</span>` : '';
   const pu = knownPoster(it);
@@ -834,8 +946,10 @@ function cardHTML(it, back){
       </div>
     </div></div>`;
 }
-function topUpDeck(){ while (deckList.length < 3){ const [c] = nextCandidates(1); if (!c) break; deckList.push(c) } }
+function topUpDeck(){ while (deckList.length < DECK_N){ const [c] = nextCandidates(1); if (!c) break; deckList.push(c) } }
 function cardDetails(deck){
+  warmPosters(deckList.slice(1, DECK_N), true);
+  deckList.slice(3, DECK_N).forEach(it => details(it).catch(() => {}));      // Beschreibung schon vorher holen
   deckList.slice(0,3).forEach(it => details(it).then(d => {
     const c = deck.querySelector(`.cardx[data-id="${CSS.escape(it.id)}"]`); if (!c) return;
     if (it.a?.length) c.querySelector('.cast').innerHTML = 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>';
@@ -1114,46 +1228,134 @@ document.addEventListener('keydown', e => {
 }, true);
 
 /* ---------- Für dich ---------- */
+/* ---------- Wer steckt dahinter? Regie & Besetzung aus Wikidata ----------
+   Damit „Für dich“ aus ALLEN deinen Filmen ein Bild bekommt: Welche Regie, welche Schauspieler tauchen bei dir öfter auf? */
+const PPL = new Map();                          // Titel-id → {d:[Regie-QIDs], c:[Besetzungs-QIDs]}
+const PNAME = store.get('fs_pname', {});        // QID → Name
+const pplLoaded = idb.get('ppl').then(v => { if (v) for (const k in v) if (!PPL.has(k)) PPL.set(k, v[k]) }).catch(() => {});
+const qidOfUri = u => String(u).split('/').pop();
+async function loadPeople(){
+  await pplLoaded;
+  const want = [...new Map([...CATALOG, ...POOL.values(), ...Object.values(S.items).map(x => item(x.id))].filter(it => it && !PPL.has(it.id)).map(it => [it.id, it])).values()];
+  if (!want.length) return namePeople();
+  const qOf = new Map(want.filter(it => it.id.startsWith('wd:')).map(it => [it.id.slice(3), it.id]));
+  // Katalog-Titel haben keine Wikidata-Kennung → über den englischen Wikipedia-Titel nachschlagen
+  const cat = want.filter(it => !it.id.startsWith('wd:') && it.w), wt = it => it.w.replace(/_/g, ' ');
+  for (let i = 0; i < cat.length; i += 80){
+    const ch = cat.slice(i, i + 80);
+    try{
+      const rows = await sparqlPost(`SELECT ?t ?item WHERE { VALUES ?t { ${ch.map(it => JSON.stringify(wt(it)) + '@en').join(' ')} } ?a schema:about ?item; schema:isPartOf <https://en.wikipedia.org/>; schema:name ?t }`);
+      for (const b of rows){ const it = ch.find(x => wt(x) === b.t.value); if (it) qOf.set(qidOfUri(b.item.value), it.id) }
+    }catch{ return }
+  }
+  const qs = [...qOf.keys()], ids = v => (v?.value || '').split(' ').filter(Boolean).map(qidOfUri);
+  let n = 0;
+  for (let i = 0; i < qs.length; i += 100){
+    const ch = qs.slice(i, i + 100);
+    try{
+      const rows = await sparqlPost(`SELECT ?item (GROUP_CONCAT(DISTINCT ?d0;separator=" ") AS ?d) (GROUP_CONCAT(DISTINCT ?c0;separator=" ") AS ?c) WHERE { VALUES ?item { ${ch.map(q => 'wd:' + q).join(' ')} } OPTIONAL { ?item wdt:P57 ?d0 } OPTIONAL { ?item wdt:P161 ?c0 } } GROUP BY ?item`);
+      for (const b of rows){ const id = qOf.get(qidOfUri(b.item.value)); if (id){ PPL.set(id, {d:ids(b.d), c:ids(b.c).slice(0, 40)}); n++ } }
+      for (const q of ch){ const id = qOf.get(q); if (id && !PPL.has(id)) PPL.set(id, {d:[], c:[]}) }
+    }catch{ break }                                // Wikidata ausgelastet → beim nächsten Start weiter
+  }
+  if (n){ idb.set('ppl', Object.fromEntries(PPL)); dirty = true }
+  await namePeople();
+}
+/* Wer fällt bei dir auf? Gefeiert zählt viel, gesehen etwas, „Nicht gefeiert“ zieht ab */
+function peopleTaste(){
+  const pw = {}, pc = {};
+  const add = (id, w) => {
+    const p = PPL.get(id); if (!p) return;
+    const fav = S.profile.favs?.includes(id) || S.profile.favS?.includes(id) ? 2 : 1, cw = 2 / Math.sqrt(Math.max(4, p.c.length));   // große Besetzung → pro Person weniger
+    for (const [k, x] of [...p.d.map(q => ['d' + q, 1.6]), ...p.c.map(q => ['c' + q, cw])]){
+      pw[k] = (pw[k] || 0) + w * x * fav;
+      if (w > 0) (pc[k] ||= []).push(id);
+    }
+  };
+  for (const [id, r] of Object.entries(S.r)){ const w = {loved:3, seen:1, disliked:-1.5}[r.s]; if (w) add(id, w) }
+  for (const [id, t] of Object.entries(S.likes || {})) if (t > 0 && !S.r[id]) add(id, .8);
+  return {pw, pc};
+}
+async function namePeople(){
+  const {pc} = peopleTaste();
+  const need = Object.keys(pc).filter(k => pc[k].length >= 2).map(k => k.slice(1)).filter(q => !(q in PNAME));
+  for (let i = 0; i < need.length && i < 600; i += 50){
+    const ch = need.slice(i, i + 50);
+    try{
+      const l = await (await fetch(`${WD}/w/api.php?action=wbgetentities&ids=${ch.join('|')}&props=labels&languages=de|en&format=json&origin=*`)).json();
+      for (const q of ch) PNAME[q] = l.entities?.[q]?.labels?.de?.value || l.entities?.[q]?.labels?.en?.value || '';
+    }catch{ break }
+  }
+  if (need.length){ store.set('fs_pname', PNAME); dirty = true }
+}
+let pnT = 0; const namePeopleSoon = () => { clearTimeout(pnT); pnT = setTimeout(() => namePeople().catch(() => {}), 1500) };
+/* Ähnlichkeit zweier Titel: gemeinsame Genres, Regie, Besetzung */
+function simScore(a, b, pa){
+  if (a.id === b.id) return 0;
+  let s = (a.g || []).filter(g => (b.g || []).includes(g)).length;
+  const pb = PPL.get(b.id);
+  if (pa && pb){ s += pa.d.filter(q => pb.d.includes(q)).length * 2; s += Math.min(3, pa.c.filter(q => pb.c.includes(q)).length * .8) }
+  s += Math.min(2, (a.a || []).filter(x => (b.a || []).includes(x)).length * .8);
+  return s;
+}
+let REC = null;     // Geschmacks-Bild der letzten Berechnung (für die Begründungen)
+/* Begründung aus dem Gesamtbild – nie mehr „weil du diesen einen Film gesehen hast“ */
+function recReason(it){
+  if (!REC) return '';
+  const {P, T, watched} = REC, pp = PPL.get(it.id);
+  const strong = (k, min) => (P.pc[k]?.length || 0) >= min && P.pw[k] > 0 && PNAME[k.slice(1)];
+  if (pp){
+    const d = pp.d.map(q => 'd' + q).filter(k => strong(k, 2)).sort((a, b) => P.pw[b] - P.pw[a])[0];
+    if (d) return `Regie: ${PNAME[d.slice(1)]} · ${P.pc[d].length} Filme von dieser Regie kennst du`;
+    const c = pp.c.map(q => 'c' + q).filter(k => strong(k, 3)).sort((a, b) => P.pw[b] - P.pw[a])[0];
+    if (c) return `Mit ${PNAME[c.slice(1)]} · kennst du aus ${P.pc[c].length} deiner Titel`;
+  }
+  const sim = watched.map(w => [simScore(it, w.it, pp) * (w.s === 'loved' ? 1.4 : 1), w.it]).filter(x => x[0] >= 3).sort((a, b) => b[0] - a[0]).slice(0, 3);
+  if (sim.length >= 2) return `Ähnlich wie ${sim.slice(0, -1).map(x => '„' + x[1].t + '“').join(', ')} & „${sim[sim.length - 1][1].t}“`;
+  if (hype(it) > .55) return '🔥 Gerade überall angesagt';
+  const top = (it.g || []).filter(g => (T.gw[g] || 0) >= .45).sort((a, b) => T.gw[b] - T.gw[a]).slice(0, 2);
+  if (top.length) return `Passt zu deinem Geschmack: ${top.join(' · ')}`;
+  return isNew(it) ? 'Neu erschienen' : '';
+}
+
 let recs = [], fyRest = []; const fySeen = new Set();
-const FY_SKIP = ['seen','loved','disliked','later','dismissed'];
+/* Oben umschaltbar wie bei TikTok: Filme | Serien. Jede Seite merkt sich ihre eigene Position. */
+let fyK = S.fyK === 'tv' ? 'tv' : 'movie';
+const FYS = {};
+const fyFree = id => !st(id) && !liked(id);   // „Für dich“ zeigt nur, was noch nie bewertet wurde
 /* keepN: so viele Karten vorne bleiben stehen (die hat man schon gesehen), der Rest wird neu gemischt */
 function buildRecs(keepN = 0){
   const T = taste();
   const keep = recs.slice(0, keepN), have = new Set(keep.map(r => r.it.id));
   const watched = Object.entries(S.r).filter(([,r]) => r.s==='seen'||r.s==='loved').map(([id,r]) => ({it:item(id), s:r.s})).filter(x => x.it);
   const pool = new Map([...CATALOG, ...POOL.values(), ...Object.values(S.items)].map(i => [i.id, i]));
-  const out = [], now = Date.now(), ks = ratedKeys();
+  const out = [], ks = ratedKeys(), inDeck = new Set(deckList.map(x => x.id)), P = peopleTaste();
+  REC = {P, T, watched};
+  if (Object.keys(P.pc).some(k => P.pc[k].length >= 2 && !(k.slice(1) in PNAME))) namePeopleSoon();
   for (const it of pool.values()){
-    if (have.has(it.id)) continue;
-    const s0 = st(it.id);
-    if (FY_SKIP.includes(s0)) continue;
-    if (!s0 && isRatedDup(it, ks)) continue;
-    if (liked(it.id)) continue;                                   // schon geliked → steht in deinen Likes
+    if (have.has(it.id) || inDeck.has(it.id)) continue;
+    if ((it.k === 'tv' ? 'tv' : 'movie') !== fyK) continue;
+    if (!fyFree(it.id) || isRatedDup(it, ks)) continue;            // schon bewertet/geliked (auch „Nicht gesehen“) → nie doppelt
     if (it.y > new Date().getFullYear()) continue;
+    if (shownDays(it, 'd') < 90) continue;                         // gerade bei Entdecken gefragt → nicht auch hier
     const si = seriesInfo(it);
-    // „Nicht gesehen“ weggeswipt → hier nicht ständig wieder zeigen. Nur mit starkem Grund und frühestens nach 2 Wochen.
-    if (s0 === 'notseen' && (now - (S.r[it.id].at || 0) < 14 * 864e5 || !(it.recFrom?.length || si.prevSeen))) continue;
-    let score = affinity(it, T) * 3, reason = '';
+    // Gesamtbild: Genres aus allen Bewertungen + Regie & Schauspieler, die bei dir öfter vorkommen
+    let score = affinity(it, T) * 3, reason = null;
     const acts = (it.a||[]).filter(a => T.aw[a]);
-    score += acts.reduce((s,a) => s + T.aw[a], 0) * .6;
+    score += Math.min(2.5, acts.reduce((s,a) => s + T.aw[a], 0) * .35);
+    const pp = PPL.get(it.id);
+    if (pp){
+      for (const q of pp.d){ const k = 'd' + q, w = P.pw[k]; if (w) score += Math.max(-3, Math.min(3, w * ((P.pc[k]?.length || 0) >= 2 ? .6 : .2))) }
+      let cs = 0; for (const q of pp.c){ const k = 'c' + q, w = P.pw[k]; if (w) cs += w * ((P.pc[k]?.length || 0) >= 2 ? .6 : .15) }
+      score += Math.max(-2, Math.min(4, cs));
+    }
     if (it.f){
       if (si.earlierNo) score -= 4;
       else if (si.earlierOpen) score -= 2.5;
       else if (si.prevSeen){ score += si.anyLoved ? 6 : 4; reason = (it.n ? 'Nächster Teil: ' : 'Aus der Welt von ') + frName(it) }
     }
-    if (it.recFrom?.length){ score += 2 + it.recFrom.length; if (!reason) reason = `Weil du „${item(it.recFrom[0])?.t}“ ${st(it.recFrom[0])==='loved'?'gefeiert':'gesehen'} hast` }
-    if (s0 === 'notseen') score -= 2;
-    score += popW(it) * 1.2 + (isNew(it) ? .6 : 0) + hype(it) * 2;
-    if (!reason && hype(it) > .55) reason = '🔥 Gerade überall angesagt';
-    if (!reason){
-      let best = null, bs = 0;
-      for (const w of watched){
-        const o = (w.it.g||[]).filter(g => (it.g||[]).includes(g)).length + (w.it.a||[]).filter(a => (it.a||[]).includes(a)).length*1.5 + (w.s==='loved'?.8:0);
-        if (o > bs){ bs = o; best = w }
-      }
-      if (acts.length && best && !(best.it.a||[]).includes(acts[0])) reason = `Mit ${acts[0]}`;
-      else if (best) reason = `Weil du „${best.it.t}“ ${best.s==='loved'?'gefeiert':'gesehen'} hast`;
-    }
+    if (it.recFrom?.length) score += 1.2 + Math.min(4, it.recFrom.length * .9);   // je mehr deiner Filme darauf zeigen, desto besser
+    score += popW(it) * 1.2 + (isNew(it) ? 1.2 : 0) + hype(it) * 2.2;
     // schon gezeigt? Diese Sitzung → ganz nach hinten; in den letzten Tagen → deutlich weniger
     const sd = shownDays(it, 'f');
     if (fySeen.has(it.id)) score -= 1000;
@@ -1162,6 +1364,16 @@ function buildRecs(keepN = 0){
     out.push({it, score: score * (.75 + Math.random() * .5) + Math.random() * 1.6, reason});
   }
   out.sort((a,b) => b.score - a.score);
+  // Abwechslung: dieselbe Regie / derselbe Star nicht ständig hintereinander
+  const keyOf = it => { const pp = PPL.get(it.id); if (!pp) return [];
+    return [...pp.d.map(q => 'd' + q), ...pp.c.map(q => 'c' + q)].filter(k => (P.pc[k]?.length || 0) >= 2 && P.pw[k] > 0) };
+  const head = out.splice(0, 160), used = {}, picked = [];
+  while (head.length){
+    let bi = 0, bv = -Infinity;
+    for (let i = 0; i < head.length; i++){ const v = head[i].score - (head[i].ks ||= keyOf(head[i].it)).reduce((s, k) => s + (used[k] || 0) * (k[0] === 'd' ? 3 : 1.5), 0); if (v > bv){ bv = v; bi = i } }
+    const [r] = head.splice(bi, 1); picked.push(r); r.ks.forEach(k => used[k] = (used[k] || 0) + 1);
+  }
+  out.unshift(...picked);
   // nicht zwei Teile derselben Reihe direkt hintereinander
   const mixed = [], wait = [];
   for (const r of out){
@@ -1175,7 +1387,7 @@ function buildRecs(keepN = 0){
 /* Unendlich weiter: hinten neue Karten anhängen */
 function fyMore(){
   let n = 0;
-  while (n < 20 && fyRest.length){ const r = fyRest.shift(); if (!FY_SKIP.includes(st(r.it.id))){ recs.push(r); n++ } }
+  while (n < 20 && fyRest.length){ const r = fyRest.shift(); if (fyFree(r.it.id)){ recs.push(r); n++ } }
   if (!n && !fyRest.length && recs.length){ const keep = recs.length; buildRecs(keep) }   // alles durch → frisch mischen (gezeigte ganz hinten)
 }
 async function tmdbRecs(){
@@ -1203,12 +1415,12 @@ async function tmdbRecs(){
   if (added){ dirty = true; if (cur === 'fuerdich') renderFY(true) }
 }
 function fyCard(r, i){
-  const it = r.it, s = st(it.id);
+  const it = primeIt(r.it), s = st(it.id);
   const fr = it.f ? `<span class="tag fr">${it.n?'Teil '+it.n+' · ':''}${esc(frName(it))}</span>` : '';
   const pu = knownPoster(it);
   return `<div class="fyc" data-i="${i}" data-id="${esc(it.id)}"><div class="bg" ${pu ? `style="background-image:url('${esc(pu)}')"` : ''}></div>
     <div class="in">
-      ${r.reason ? `<span class="reason">${esc(r.reason)}</span>` : ''}
+      ${(r.reason ??= recReason(r.it)) ? `<span class="reason">${esc(r.reason)}</span>` : ''}
       <div class="pwrap">${posterSlot(it)}</div>
       <div class="info">
         <h2 class="ttl">${esc(it.t)}</h2>
@@ -1230,8 +1442,24 @@ function fyCard(r, i){
    großen Bildern ab), Wischen folgt dem Finger, schneller Wisch = nächste Karte, endlos neue Titel. */
 let fyIdx = 0, fyBusy = false, fyBusyT = 0;
 const fyH = () => $('#fy').clientHeight || innerHeight;
+function fyTabs(){
+  $$('#fytabs button').forEach(b => b.classList.toggle('on', b.dataset.k === fyK));
+  const on = $('#fytabs button.on'), bar = $('#fytabs i');
+  if (on && bar && on.offsetWidth){ bar.style.width = (on.offsetWidth * .38) + 'px'; bar.style.transform = `translateX(${on.offsetLeft + on.offsetWidth * .31}px)` }
+}
+function fySwitch(k){
+  if (k === fyK || fyBusy) return fyTabs();
+  FYS[fyK] = {recs, rest:fyRest, idx:fyIdx};
+  fyK = k; S.fyK = k; save();
+  const o = FYS[k]; recs = o?.recs || []; fyRest = o?.rest || []; fyIdx = o?.idx || 0;
+  const box = $('#fy'); box.innerHTML = '';
+  box.classList.remove('swl', 'swr'); void box.offsetWidth; box.classList.add(k === 'tv' ? 'swl' : 'swr');
+  renderFY(true); fyTabs();
+}
+$('#fytabs').onclick = e => { const b = e.target.closest('button[data-k]'); if (b) fySwitch(b.dataset.k) };
 function renderFY(keepPos){
   const box = $('#fy');
+  fyTabs();
   const w = Object.values(S.r).filter(r => WATCH(r.s)).length;
   if (w < UNLOCK){
     recs = [];
@@ -1240,7 +1468,7 @@ function renderFY(keepPos){
   }
   if (!keepPos || !recs.length){ fyIdx = 0; buildRecs(0) }
   else if (dirty) buildRecs(Math.min(recs.length, fyIdx + 3));
-  if (!recs.length){ box.innerHTML = `<div class="lock"><h3>Keine Empfehlungen übrig</h3><p>Du hast alles gesehen! Füge über die Suche mehr hinzu.</p></div>`; return }
+  if (!recs.length){ box.innerHTML = `<div class="lock"><h3>Keine ${fyK === 'tv' ? 'Serien' : 'Filme'} mehr übrig</h3><p>Du kennst schon alles! Schau bei ${fyK === 'tv' ? 'Filme' : 'Serien'} vorbei oder such gezielt.</p></div>`; return }
   fyIdx = Math.max(0, Math.min(fyIdx, recs.length - 1));
   if (!box.querySelector('.fyc')) box.innerHTML = '';
   fySync(true);
@@ -1272,6 +1500,8 @@ function fySync(upd){
   for (const i of want){ box.insertAdjacentHTML('beforeend', fyCard(recs[i], i)); fyMount(box.lastElementChild) }
   fyLayout(0, false);
   const r = recs[fyIdx]; if (r){ fySeen.add(r.it.id); markShown(r.it, 'f') }
+  warmPosters(recs.slice(fyIdx + 3, fyIdx + 7).map(x => x.it), true);
+  recs.slice(fyIdx + 3, fyIdx + 6).forEach(x => details(x.it).catch(() => {}));   // Beschreibung & Anbieter vorladen
 }
 function fyLayout(dy, anim){
   const h = fyH();
@@ -1347,7 +1577,14 @@ $('#fy').addEventListener('click', e => {
 });
 /* Wischen mit dem Finger (Handy) */
 {
-  const fy = $('#fy'); let down = false, drag = false, x0 = 0, y0 = 0, dy = 0, pid = null, hist = [], noClick = false;
+  const fy = $('#fy'); let down = false, drag = false, x0 = 0, y0 = 0, dy = 0, pid = null, hist = [], noClick = false, hsw = null;
+  // wie bei TikTok: nach links/rechts wischen = zwischen Filme und Serien wechseln
+  const hend = e => {
+    const h = hsw; hsw = null; if (!h || e.pointerId !== h.pid) return;
+    const dx = e.clientX - h.x0, dy2 = e.clientY - h.y0;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy2) * 1.5){ noClick = true; setTimeout(() => noClick = false, 80); fySwitch(dx < 0 ? 'tv' : 'movie') }
+  };
+  fy.addEventListener('pointerup', hend); fy.addEventListener('pointercancel', () => hsw = null);
   fy.addEventListener('pointerdown', e => {
     if (fyBusy || e.button > 0 || !fy.querySelector('.fyc')) return;
     const pl = e.target.closest('.fyc.desc .plot'); if (pl && pl.scrollHeight > pl.clientHeight + 2) return;
@@ -1357,8 +1594,8 @@ $('#fy').addEventListener('click', e => {
     if (!down || e.pointerId !== pid) return;
     const ddy = e.clientY - y0, ddx = e.clientX - x0;
     if (!drag){
-      if (Math.abs(ddy) < 8){ if (Math.abs(ddx) > 14) down = false; return }
-      if (Math.abs(ddx) > Math.abs(ddy)){ down = false; return }
+      if (Math.abs(ddy) < 8){ if (Math.abs(ddx) > 14){ down = false; hsw = {x0, y0, pid} } return }
+      if (Math.abs(ddx) > Math.abs(ddy)){ down = false; hsw = {x0, y0, pid}; return }
       drag = true; try{ fy.setPointerCapture(pid) }catch{}
     }
     dy = ddy;
@@ -1647,7 +1884,7 @@ async function openDetail(it, from){
     const facts = [['Jahr', it.y], ['Typ', typeName(it)], it.f ? ['Reihe', frName(it) + (it.n ? ' · Teil ' + it.n : '')] : null, it.o && it.o !== it.t ? ['Original', it.o] : null].filter(x => x && x[1]);
     return `<button class="dx" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <div class="dhero" data-drag>
-        <div class="dhbg"></div><div class="dhimg">${posterSlot(it)}</div>
+        <div class="dhbg"></div><div class="dhimg">${posterSlot(it, 'poster', 'xl')}</div>
         <div class="dhtxt">
           <div class="dkick">${isNew(it)?'<span class="tag neu">Neu</span>':''}${esc(typeName(it))} · ${esc(it.y||'')}${(it.g||[]).length ? ' · ' + it.g.slice(0,2).map(esc).join(', ') : ''}</div>
           <h3 id="dett">${esc(it.t)}</h3>
@@ -1715,7 +1952,7 @@ function setupHero(box){
     const img = wrap.querySelector('img.poster'); if (!img) return false;
     const apply = () => {
       const bg = hero.querySelector('.dhbg'); if (bg) bg.style.backgroundImage = `url("${img.currentSrc || img.src}")`;
-      hero.classList.toggle('hq', img.naturalWidth >= 600);
+      hero.classList.toggle('hq', img.naturalWidth >= 580);
       hero.classList.add('ready');
     };
     if (img.complete && img.naturalWidth) apply(); else img.addEventListener('load', apply, {once:true});
@@ -1904,60 +2141,88 @@ $('#fltx').onclick = closeFloat;
 $('#flt').addEventListener('click', e => { if (e.target.id === 'flt') return closeFloat(); const p = e.target.closest('[data-pick]'); if (p && FLT) FLT.pick(p.dataset.pick, p) });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeFloat() });
 
-/* ---------- Lieblingsfilme: Cover + gestrichelter Plus-Rahmen ---------- */
+/* ---------- Lieblingsfilme & Lieblingsserien: Cover + gestrichelter Plus-Rahmen ---------- */
 const FAV_MAX = 5, GEN_MAX = 6, SUB_MAX = 5;
 const PLUS = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>', XS = '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>';
-function renderFavs(){
-  const favs = (S.profile.favs || []).map(item).filter(Boolean);
-  $('#favs').innerHTML = favs.map(it => `<div class="fav" data-id="${esc(it.id)}">${posterSlot(it, 'fimg')}<button class="fx" data-rm="${esc(it.id)}" aria-label="Entfernen">${XS}</button></div>`).join('')
-    + (favs.length < FAV_MAX ? `<button class="fadd" aria-label="Lieblingsfilm hinzufügen">${PLUS}</button>` : '');
-  fillPosters($('#favs'));
+const MINUS = '<svg viewBox="0 0 24 24"><path d="M6.5 12h11"/></svg>';
+const FAVK = {favs:{box:'#favs', tv:false, one:'Lieblingsfilm', what:'Film'}, favS:{box:'#favser', tv:true, one:'Lieblingsserie', what:'Serie'}};
+function renderFavRow(f){
+  const K = FAVK[f], favs = (S.profile[f] || []).map(item).filter(Boolean), box = $(K.box); if (!box) return;
+  if (!favs.length) setEdit(box, false);
+  box.innerHTML = favs.map(it => `<div class="fav eitem" data-id="${esc(it.id)}">${posterSlot(it, 'fimg')}<button class="fx" data-rm="${esc(it.id)}" aria-label="Entfernen">${MINUS}</button></div>`).join('')
+    + (favs.length < FAV_MAX ? `<button class="fadd" aria-label="${K.one} hinzufügen">${PLUS}</button>` : '');
+  fillPosters(box);
 }
+function renderFavs(){ renderFavRow('favs'); renderFavRow('favS') }
 function renderGenres(){
-  const g = S.profile.favG || [];
-  $('#genres').innerHTML = g.map(x => `<span class="gc top">${esc(x)}<button class="gx" data-rm="${esc(x)}" aria-label="Entfernen">${XS}</button></span>`).join('')
+  const g = S.profile.favG || [], box = $('#genres');
+  if (!g.length) setEdit(box, false);
+  box.innerHTML = g.map(x => `<span class="gc top eitem">${esc(x)}<button class="fx" data-rm="${esc(x)}" aria-label="Entfernen">${MINUS}</button></span>`).join('')
     + (g.length < GEN_MAX ? `<button class="gadd">${PLUS}<span>${g.length ? '' : 'Genre'}</span></button>` : '');
 }
 const pickTile = it => `<button class="ftile" data-pick="${esc(it.id)}"><div class="gi">${posterSlot(it, 'gimg')}</div><span>${esc(it.t)}</span><small>${esc(it.y || '')}${it.k === 'tv' ? ' · Serie' : ''}</small></button>`;
-function openFavPicker(){
-  openFloat({title:'Lieblingsfilm hinzufügen', search:true, placeholder:'Film oder Serie suchen …',
+function openFavPicker(f){
+  const K = FAVK[f], kindOk = it => it && (it.k === 'tv') === K.tv;
+  openFloat({title:`${K.one} hinzufügen`, search:true, placeholder:`${K.what} suchen …`,
     render(q, later){
-      const sel = S.profile.favs || [];
+      const sel = S.profile[f] || [];
       const nq = norm(q);
       if (!nq){
-        const l = Object.entries(S.r).filter(([id,r]) => WATCH(r.s) && !sel.includes(id)).sort((a,b) => (b[1].s==='loved') - (a[1].s==='loved') || b[1].at - a[1].at).map(([id]) => item(id)).filter(Boolean).slice(0, 60);
-        return l.length ? `<div class="fsec">Deine Filme</div><div class="fgrid">${l.map(pickTile).join('')}</div>` : '<p class="hint">Such oben nach deinem Lieblingsfilm.</p>';
+        const l = Object.entries(S.r).filter(([id,r]) => WATCH(r.s) && !sel.includes(id)).sort((a,b) => (b[1].s==='loved') - (a[1].s==='loved') || b[1].at - a[1].at).map(([id]) => item(id)).filter(kindOk).slice(0, 60);
+        return l.length ? `<div class="fsec">${K.tv ? 'Deine Serien' : 'Deine Filme'}</div><div class="fgrid">${l.map(pickTile).join('')}</div>` : `<p class="hint">Such oben nach deiner ${K.one}.</p>`.replace('deiner Lieblingsfilm', 'deinem Lieblingsfilm');
       }
       const qw = nq.split(' ').filter(w => w.length >= 2);
-      const pool = new Map([...CATALOG, ...Object.values(S.items).map(x => item(x.id)), ...POOL.values()].filter(Boolean).map(i => [i.id, i]));
+      const pool = new Map([...CATALOG, ...Object.values(S.items).map(x => item(x.id)), ...POOL.values()].filter(kindOk).map(i => [i.id, i]));
       const loc = [...pool.values()].filter(it => !sel.includes(it.id)).map(it => [matchScore(it, nq, qw) + (isWatched(it.id) ? 15 : 0), it]).filter(x => x[0] > 15)
         .sort((a,b) => b[0]-a[0] || (b[1].pop||0)-(a[1].pop||0)).slice(0, 18).map(x => x[1]);
       const html = more => { const all = [...loc, ...(more || [])];
         return (all.length ? `<div class="fgrid">${all.map(pickTile).join('')}</div>` : '') + (more === null ? '<p class="hint">Suche weitere …</p>' : !all.length ? '<p class="hint">Nichts gefunden.</p>' : '') };
-      if (q.length >= 2) smartRemote(q).catch(() => []).then(r => { const ids = new Set(loc.map(i => i.id)); later(html(r.filter(i => i && !ids.has(i.id) && !sel.includes(i.id)).slice(0, 12))) });
+      if (q.length >= 2) smartRemote(q).catch(() => []).then(r => { const ids = new Set(loc.map(i => i.id)); later(html(r.filter(i => kindOk(i) && !ids.has(i.id) && !sel.includes(i.id)).slice(0, 12))) });
       return html(q.length >= 2 ? null : []);
     },
     pick(id){
       const it = item(id); if (!it) return;
       if (!CAT.has(id) && !S.items[id]) S.items[id] = slim(it);
-      (S.profile.favs ||= []).includes(id) || S.profile.favs.push(id);
-      save(); dirty = true; closeFloat(); renderFavs(); toast(`„${it.t}“ ist jetzt ein Lieblingsfilm`);
+      (S.profile[f] ||= []).includes(id) || S.profile[f].push(id);
+      touchP(f); save(); dirty = true; closeFloat(); renderFavRow(f); toast(`„${it.t}“ ist jetzt eine${K.tv ? '' : 'r'} deiner ${K.tv ? 'Lieblingsserien' : 'Lieblingsfilme'}`);
     }});
 }
-$('#favs').onclick = e => {
-  const rm = e.target.closest('[data-rm]');
-  if (rm){ S.profile.favs = (S.profile.favs || []).filter(x => x !== rm.dataset.rm); save(); dirty = true; return renderFavs() }
-  if (e.target.closest('.fadd')) return openFavPicker();
-  const f = e.target.closest('.fav'); if (f) openDetail(item(f.dataset.id), f);
-};
+/* Entfernen wie auf dem iPhone-Homescreen: lange drücken → alles wackelt, Minus antippen.
+   Gilt für Lieblingsfilme, Lieblingsserien und Lieblingsgenres. */
+const EDIT = new Set();
+function setEdit(box, on){ if (!box) return; box.classList.toggle('edit', on); on ? EDIT.add(box) : EDIT.delete(box) }
+const anyEdit = () => EDIT.size > 0;
+function editable(box, onTap, onRemove){
+  let t = 0, p = null, long = false;
+  const stop = () => { clearTimeout(t); p = null };
+  box.addEventListener('pointerdown', e => {
+    long = false; if (box.classList.contains('edit') || !e.target.closest('.eitem')) return;
+    p = {x:e.clientX, y:e.clientY};
+    clearTimeout(t); t = setTimeout(() => { long = true; p = null; setEdit(box, true); try{ navigator.vibrate?.(12) }catch{} }, 450);
+  });
+  box.addEventListener('pointermove', e => { if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) stop() });
+  box.addEventListener('pointerup', stop); box.addEventListener('pointercancel', stop);
+  box.addEventListener('contextmenu', e => e.preventDefault());
+  box.addEventListener('click', e => {
+    if (long){ long = false; return }
+    const rm = e.target.closest('[data-rm]'), ed = box.classList.contains('edit');
+    if (rm && ed){ rm.closest('.eitem').classList.add('bye'); setTimeout(() => onRemove(rm.dataset.rm), 200); return }
+    if (ed) return;
+    onTap(e);
+  });
+}
+// Tipp irgendwo anders → fertig mit Wackeln
+document.addEventListener('pointerdown', e => { for (const b of [...EDIT]) if (!b.contains(e.target) || !e.target.closest('.eitem')) setEdit(b, false) }, true);
+for (const f of Object.keys(FAVK)) editable($(FAVK[f].box), e => {
+  if (e.target.closest('.fadd')) return openFavPicker(f);
+  const x = e.target.closest('.fav'); if (x) openDetail(item(x.dataset.id), x);
+}, id => { S.profile[f] = (S.profile[f] || []).filter(x => x !== id); touchP(f); save(); dirty = true; renderFavRow(f) });
 function allGenres(){
   const n = {};
   [...CATALOG, ...POOL.values()].forEach(it => (it.g||[]).forEach(g => n[g] = (n[g]||0) + 1));
   return Object.entries(n).filter(([,c]) => c >= 3).sort((a,b) => b[1]-a[1]).map(([g]) => g).slice(0, 30);
 }
-$('#genres').onclick = e => {
-  const rm = e.target.closest('[data-rm]');
-  if (rm){ S.profile.favG = (S.profile.favG || []).filter(x => x !== rm.dataset.rm); save(); dirty = true; return renderGenres() }
+editable($('#genres'), e => {
   if (!e.target.closest('.gadd')) return;
   openFloat({title:'Lieblingsgenre hinzufügen', search:true, placeholder:'Genre suchen …',
     render(q){
@@ -1965,8 +2230,8 @@ $('#genres').onclick = e => {
       const l = allGenres().filter(g => !sel.includes(g) && (!nq || norm(g).includes(nq)));
       return l.length ? `<div class="fchips">${l.map(g => `<button class="fchip" data-pick="${esc(g)}">${esc(g)}</button>`).join('')}</div>` : '<p class="hint">Nichts gefunden.</p>';
     },
-    pick(g){ (S.profile.favG ||= []).includes(g) || S.profile.favG.push(g); save(); dirty = true; closeFloat(); renderGenres() }});
-};
+    pick(g){ (S.profile.favG ||= []).includes(g) || S.profile.favG.push(g); touchP('favG'); save(); dirty = true; closeFloat(); renderGenres() }});
+}, g => { S.profile.favG = (S.profile.favG || []).filter(x => x !== g); touchP('favG'); save(); dirty = true; renderGenres() });
 
 /* ---------- Streaming-Abos: kleine Rahmen links neben dem Profilbild, ein Anbieter pro Rahmen ---------- */
 function renderSubs(){
@@ -1984,11 +2249,11 @@ $('#subs').onclick = e => {
     },
     pick(id){
       if (!id) s.splice(i, 1); else if (curId) s[i] = id; else s.push(id);
-      save(); closeFloat(); renderSubs(); if (cur === 'fuerdich') renderFY(true);
+      touchP('subs'); save(); closeFloat(); renderSubs(); if (cur === 'fuerdich') renderFY(true);
     }});
 };
 
-$('#pname').onchange = e => { S.profile.name = e.target.value.trim(); save(); renderProfile() };
+$('#pname').onchange = e => { S.profile.name = e.target.value.trim(); touchP('name'); save(); renderProfile() };
 /* Verschwommene Poster-Wand hinter dem Profilbild */
 let mosaicKey = '';
 function renderMosaic(w){
@@ -1996,7 +2261,7 @@ function renderMosaic(w){
   const setKey = w.map(i => i.id).sort().join();
   if (setKey === mosaicKey) return;
   mosaicKey = setKey;
-  const pick = w.map(it => [Math.random() ** (1 / (st(it.id) === 'loved' || S.profile.favs?.includes(it.id) ? 2 : 1)), it]).sort((a,b) => b[0] - a[0]).map(x => x[1]).slice(0, 18);
+  const pick = w.map(it => [Math.random() ** (1 / (st(it.id) === 'loved' || S.profile.favs?.includes(it.id) || S.profile.favS?.includes(it.id) ? 2 : 1)), it]).sort((a,b) => b[0] - a[0]).map(x => x[1]).slice(0, 18);
   const fill = pick.length < 12 ? CATALOG.filter(c => !pick.includes(c)).sort(() => Math.random() - .5).slice(0, 12 - pick.length) : [];
   const list = [...pick, ...fill];
   for (let i = list.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]] }
@@ -2004,7 +2269,7 @@ function renderMosaic(w){
   const base = list.length;
   for (let i = 0; list.length < 54; i++) list.push(list[(i * 7 + 3) % base]);
   $('#mosaic').innerHTML = list.map(it => `<span data-mid="${esc(it.id)}"></span>`).join('');
-  $('#mosaic').querySelectorAll('[data-mid]').forEach(el => poster(item(el.dataset.mid)).then(u => { if (u) el.style.backgroundImage = `url("${u}")` }));
+  $('#mosaic').querySelectorAll('[data-mid]').forEach(el => poster(item(el.dataset.mid), false).then(u => { if (u) el.style.backgroundImage = `url("${u}")` }));
 }
 
 $('#avfile').onchange = e => {
@@ -2014,7 +2279,7 @@ $('#avfile').onchange = e => {
     const c = document.createElement('canvas'), z = 256; c.width = c.height = z;
     const m = Math.min(img.width, img.height);
     c.getContext('2d').drawImage(img, (img.width-m)/2, (img.height-m)/2, m, m, 0, 0, z, z);
-    S.profile.avatar = c.toDataURL('image/jpeg', .85); save(); renderProfile();
+    S.profile.avatar = c.toDataURL('image/jpeg', .85); touchP('avatar'); save(); renderProfile();
     URL.revokeObjectURL(img.src);
   };
   img.src = URL.createObjectURL(f);
@@ -2069,6 +2334,7 @@ function refreshView(){
 }
 function route(){
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'entdecken';
+  EDIT.forEach(b => setEdit(b, false));
   closeSheet();
   const prev = cur; cur = v;
   $$('.view').forEach(x => x.classList.toggle('on', x.id === 'v-'+v));
@@ -2212,8 +2478,10 @@ function reloadView(v, build){
   setTimeout(async () => {
     const its = build() || [];
     // Cover der neuen Titel vorladen, damit nichts nachploppt (max. 1,2 s warten)
-    await Promise.race([Promise.all(its.map(it => poster(it).then(u => u && new Promise(r => { const i = new Image(); i.onload = i.onerror = r; i.src = u })))), new Promise(r => setTimeout(r, 1200))]);
-    v.querySelectorAll('[data-pid]').forEach(el => { const it = item(el.dataset.pid), u = it && knownPoster(it); if (u){ const img = new Image(); img.className = el.dataset.cls || 'poster'; img.alt = ''; img.referrerPolicy = 'no-referrer'; img.draggable = false; img.src = u; el.replaceWith(img); const bg = img.closest('.cardx,.fyc')?.querySelector('.bg'); if (bg) bg.style.backgroundImage = `url("${u}")` } });
+    // Cover UND Beschreibung/Anbieter vorladen, damit alles auf einmal erscheint (max. 1,5 s warten)
+    await Promise.race([Promise.all([...its.map(it => poster(it).then(u => u && new Promise(r => { const i = new Image(); i.onload = i.onerror = r; i.src = u }))), ...its.map(it => details(it).catch(() => {}))]), new Promise(r => setTimeout(r, 1500))]);
+    await new Promise(r => setTimeout(r, 30));      // die Karten haben die Details gerade eingesetzt
+    v.querySelectorAll('[data-pid]').forEach(el => { const cls = el.dataset.cls || 'poster', it = item(el.dataset.pid), u = it && knownPoster(it, cls === 'poster'); if (u){ const img = new Image(); img.className = cls; img.alt = ''; img.referrerPolicy = 'no-referrer'; img.draggable = false; img.src = u; el.replaceWith(img); setBg(img, u, true) } });
     await new Promise(r => setTimeout(r, Math.max(0, 450 - (Date.now() - t0))));
     spin.classList.remove('on');
     v.classList.remove('out'); void v.offsetWidth; v.classList.add('in');
@@ -2367,7 +2635,7 @@ $('#aform').onsubmit = async e => {
   try{
     if (authMode === 'up'){
       const j = await sbAuth('signup?redirect_to=' + encodeURIComponent(location.origin + location.pathname), {email, password:pw, data:{name}});
-      if (name) { S.profile.name = name; save() }
+      if (name) { S.profile.name = name; touchP('name'); save() }
       if (!j.access_token){ setAuthMode('in'); $('#amail').value = email; authMsg('Fast fertig! Wir haben dir eine E-Mail geschickt – bestätige sie und melde dich dann hier an.', true); return }
       setSession(j);
     } else setSession(await sbAuth('token?grant_type=password', {email, password:pw}));
@@ -2405,13 +2673,14 @@ function showIntro(){
   if (!$('#iname').value) $('#iname').value = S.profile.name || '';
   $('#intro').hidden = false;
   $('#istart').onclick = () => {
-    S.intro = true; S.profile.name = $('#iname').value.trim() || S.profile.name; save();
+    S.intro = true; S.profile.name = $('#iname').value.trim() || S.profile.name; touchP('name'); save();
     $('#intro').hidden = true; updateCount(); renderProfile();
     if (needAuth()) showAuth();
   };
 }
 const startReady = Promise.all([Promise.race([bkReady, new Promise(r => setTimeout(r, 1500))]), authFromLink.catch(() => {}), Promise.race([idbRestore, new Promise(r => setTimeout(r, 1500))])]);
 startReady.then(() => {
+  window.fsStarted = true;
   renderAcct(); updateCount();
   if (idbRestore.n){ resetFr(); dirty = true; route() }   // zurückgeholte Bewertungen sofort berücksichtigen
   if (sessionStorage.getItem('fs_confirmed')){ sessionStorage.removeItem('fs_confirmed'); toast('E-Mail bestätigt – du bist angemeldet ✓') }
@@ -2423,6 +2692,13 @@ startReady.then(() => {
 /* Als App installierbar (Startbildschirm), offline-fähig */
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 loadPool();
-route();
+Promise.race([tmReady, new Promise(r => setTimeout(r, 350))]).then(route);
 loadTrending(); loadFresh(); loadHype();
+setTimeout(() => loadPeople().catch(() => {}), 2500);
+/* Liste, Likes & Lieblingsfilme im Hintergrund vorladen → beim Öffnen des Profils sind die Cover sofort da */
+setTimeout(() => {
+  const L = listIds('all', ''), lk = likedIds(), fv = [...(S.profile.favs || []), ...(S.profile.favS || [])].map(item);
+  warmPosters([...fv, ...L.slice(0, 24), ...lk.slice(0, 12)], false);
+  warmPosters([...L.slice(24, 300), ...lk.slice(12, 100)], false, false);     // nur die Adressen, Bilder erst beim Hinschauen
+}, 1200);
 }

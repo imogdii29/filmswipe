@@ -848,3 +848,67 @@ h4 small{font-weight:500;color:var(--mut);font-size:12px;margin-left:4px}
 .pwrap > .poster,.pwrap > .ph,.pwrap > div > .ph{position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);height:100%;width:auto;max-width:100%}
 .mosaic{align-content:start;grid-auto-rows:max-content;gap:4px;overflow:hidden}
 .mosaic span{display:block;width:100%;border-radius:5px}
+
+/* ---- v35: Lade-Schimmer wie bei TikTok statt grauer Flächen ---- */
+.skel,img.ld:not(.ok){background:linear-gradient(100deg,#221f20 35%,#3a3537 50%,#221f20 65%) 0 0/300% 100% !important;animation:shim 1.15s linear infinite}
+.skel{box-shadow:none}
+.skel.phx::before{display:none}
+img.ld{color:transparent}
+img.fin{animation:imgin .28s ease}
+@keyframes shim{from{background-position:100% 0}to{background-position:0 0}}
+@keyframes imgin{from{opacity:0}}
+.mosaic span{background-color:#1d1a1b}
+
+/* ---- v35: Für dich – oben Filme | Serien wie bei TikTok ---- */
+.fyhead{display:flex;justify-content:center;padding-top:10px}
+.fytabs{position:relative;display:flex;gap:22px;pointer-events:auto;padding-bottom:7px}
+.fytabs button{font:700 17px/1 Inter,sans-serif;color:rgba(255,255,255,.55);padding:6px 2px;text-shadow:0 1px 8px #0009;transition:color .2s,transform .2s}
+.fytabs button.on{color:#fff}
+.fytabs button:active{transform:scale(.94)}
+.fytabs i{position:absolute;left:0;bottom:0;height:3px;border-radius:3px;background:#fff;box-shadow:0 1px 6px #0007;transition:transform .32s cubic-bezier(.3,1.3,.5,1),width .32s}
+.fy.swl .fyc{animation:swl .34s cubic-bezier(.2,.8,.25,1)}
+.fy.swr .fyc{animation:swr .34s cubic-bezier(.2,.8,.25,1)}
+@keyframes swl{from{opacity:0;translate:40px 0}}
+@keyframes swr{from{opacity:0;translate:-40px 0}}
+
+/* ---- v35: Lieblingsfilme entfernen wie am iPhone (lange drücken → wackeln → Minus) ---- */
+.favs{padding:9px 8px 6px;margin:-7px -8px -4px}
+.fav{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-x}
+.fav img{-webkit-touch-callout:none;pointer-events:none}
+.favs .fx{display:none;left:-7px;right:auto;top:-7px;width:21px;height:21px;background:rgba(118,114,116,.96);border:0;box-shadow:0 2px 6px #0008}
+.favs .fx svg{width:12px;height:12px;stroke-width:3}
+.favs.edit .fx{display:grid;animation:fxin .22s cubic-bezier(.3,1.5,.5,1)}
+.favs.edit .fav{animation:jiggle .26s ease-in-out infinite alternate}
+.favs.edit .fav:nth-child(2n){animation-duration:.3s;animation-delay:-.13s}
+.favs.edit .fav:nth-child(3n){animation-duration:.24s;animation-delay:-.07s}
+.favs.edit .fadd{opacity:.35;pointer-events:none}
+.fav.bye{animation:favbye .2s ease-in forwards !important}
+@keyframes jiggle{from{transform:rotate(-2.4deg)}to{transform:rotate(2.4deg)}}
+@keyframes fxin{from{transform:scale(0)}}
+@keyframes favbye{to{transform:scale(.2);opacity:0}}
+
+/* ---- v35: Platz für Text & Anbieter von Anfang an reservieren → Poster springt nicht mehr von groß auf klein ---- */
+.fyc .cast,.cardx .cast{height:1.4em;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fyc:not(.desc) .plot,.cardx .plot{line-height:1.42;height:calc(3 * 1.42em)}
+.fyc .provslot{min-height:30px}
+
+/* ---- v35: Anbieter immer in EINER Zeile (zweite Zeile hat das Poster nachträglich verkleinert) ---- */
+.fyc .provslot{height:32px;min-height:0;overflow:hidden}
+.fyc .prow2{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;height:32px}
+.fyc .prow2::-webkit-scrollbar{display:none}
+.fyc .prow2 a{flex:none}
+.fyc .ttl{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+/* ---- v35: Lieblingsfilme | Lieblingsserien nebeneinander, Genres wackeln auch ---- */
+.fcols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.fcol{min-width:0;display:flex;flex-direction:column;gap:6px}
+.gchips{padding:9px 8px 6px;margin:-7px -8px -4px}
+.gc.eitem{position:relative;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.gchips .fx{display:none;position:absolute;left:-6px;top:-7px;width:19px;height:19px;background:rgba(118,114,116,.96);border:0;box-shadow:0 2px 6px #0008;z-index:1}
+.gchips .fx svg{width:11px;height:11px;stroke-width:3}
+.gchips.edit .fx{display:grid;animation:fxin .22s cubic-bezier(.3,1.5,.5,1)}
+.gchips.edit .gc{animation:jiggle .26s ease-in-out infinite alternate}
+.gchips.edit .gc:nth-child(2n){animation-duration:.3s;animation-delay:-.13s}
+.gchips.edit .gc:nth-child(3n){animation-duration:.24s;animation-delay:-.07s}
+.gchips.edit .gadd{opacity:.35;pointer-events:none}
+.gc.bye{animation:favbye .2s ease-in forwards !important}
