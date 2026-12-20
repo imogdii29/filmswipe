@@ -441,8 +441,8 @@ img{-webkit-user-drag:none;user-select:none}
 .fgen{display:flex;flex-wrap:wrap;gap:6px}
 .fgen button{height:34px;padding:0 13px;border-radius:99px;background:var(--card2);font-size:13.5px;color:#ddd;transition:background .15s}
 .fgen button.on{background:var(--loved);color:#fff;font-weight:600}
-.fin{width:100%;height:46px;padding:0 14px;border-radius:12px;background:var(--card2);border:1px solid var(--line);color:var(--ink);font-size:15px;outline:0}
-.fin:focus{border-color:#ffffff40}
+input.fin{width:100%;height:46px;padding:0 14px;border-radius:12px;background:var(--card2);border:1px solid var(--line);color:var(--ink);font-size:15px;outline:0}
+input.fin:focus{border-color:#ffffff40}
 
 /* Effekte */
 .fx-ring{position:absolute;z-index:40;pointer-events:none;border-radius:50%;transform:translate(-50%,-50%);border:2px solid currentColor;animation:fxring .55s cubic-bezier(.2,.8,.2,1) forwards}
@@ -912,3 +912,234 @@ img.fin{animation:imgin .28s ease}
 .gchips.edit .gc:nth-child(3n){animation-duration:.24s;animation-delay:-.07s}
 .gchips.edit .gadd{opacity:.35;pointer-events:none}
 .gc.bye{animation:favbye .2s ease-in forwards !important}
+
+/* ---- v37: Genre bei „Für dich“, Genre-Leiste in der Liste, Smart Search, Benutzername, Streaming-Link ---- */
+.fygen{position:absolute;right:12px;top:10px;display:flex;align-items:center;gap:5px;height:32px;max-width:130px;padding:0 12px 0 9px;border-radius:99px;pointer-events:auto;
+  font-size:13px;font-weight:600;color:#fff;background:rgba(40,36,38,.5);backdrop-filter:blur(16px) saturate(1.6);-webkit-backdrop-filter:blur(16px) saturate(1.6);border:1px solid rgba(255,255,255,.12);transition:transform .15s,background .2s}
+.fygen svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.fygen span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fygen.on{background:var(--loved);border-color:transparent}
+.fygen:active{transform:scale(.94)}
+.gpick .fchip.on,.ghome .fchip.on{background:var(--loved);color:#fff;font-weight:600}
+.lgen{flex:none;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -2px 10px;padding:0 2px}
+.lgen::-webkit-scrollbar{display:none}
+.lgen:empty{display:none}
+.lgen button{flex:none;display:flex;align-items:center;gap:5px;height:32px;padding:0 12px;border-radius:99px;background:rgba(255,255,255,.07);font-size:13px;font-weight:500;color:#ddd;transition:background .2s,transform .15s}
+.lgen button small{font-size:11px;color:var(--mut);font-weight:600}
+.lgen button.on{background:var(--ink);color:var(--bg)}
+.lgen button.on small{color:#0008}
+.lgen button:active{transform:scale(.94)}
+.meant{display:block;width:100%;text-align:left;margin:10px 0 2px;padding:12px 14px;border-radius:14px;background:#ffc2471a;color:#ffe2a6;font-size:15px}
+.meant b{color:var(--later)}
+.gfset{display:block;width:100%;text-align:left;margin:6px 0 4px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.06);color:var(--mut);font-size:13px}
+.results .ghome{padding:0;margin:6px 0 6px}
+.results .ghome .fchip{background:rgba(255,255,255,.08);color:var(--ink);height:auto}
+.auw{position:relative;display:flex;align-items:center}
+.auw[hidden]{display:none}
+.auw > span{position:absolute;left:15px;color:var(--mut);font-size:16px;pointer-events:none}
+.auw .ain{flex:1;min-width:0;padding-left:32px;padding-right:74px}
+.auw i{position:absolute;right:14px;font-style:normal;font-size:13px;font-weight:600}
+.auw i.good{color:#6fdc9a}.auw i.bad{color:#ff7a7a}
+.auw.set .ain{height:44px}
+.unrow{margin:6px 0 12px}
+.unrow small{display:block;font-size:12px;color:var(--mut);margin-bottom:6px}
+.unrow .row{gap:8px;align-items:center}
+.unrow .auw{flex:1}
+.hint.ok{color:#6fdc9a}.hint.err{color:#ff7a7a}
+.puname{display:block;margin:-2px auto 6px;font-size:14px;color:#ddd;text-shadow:0 1px 8px #000}
+.puname.add{color:var(--later);font-size:13px}
+.puname[hidden]{display:none}
+.pl.jwgo{height:auto;min-height:42px;padding:8px 12px 8px 14px}
+.prow2 a.jwgo{padding:0 12px}
+
+/* ---- v38: Anbieter nur als Logos neben dem Titel, kein Nachfedern beim Neuladen ---- */
+#v-entdecken.in .deck,#v-fuerdich.in .fy{animation:vin .45s cubic-bezier(.2,.8,.2,1)}
+#v-entdecken.in .acts{animation:vin .45s cubic-bezier(.2,.8,.2,1) .05s backwards}
+.tline{display:flex;align-items:flex-start;gap:10px}
+.tline .ttl{flex:1;min-width:0}
+.plogos{flex:none;display:flex;gap:5px;padding-top:2px}
+.plogos:empty{display:none}
+.plg{position:relative;display:block;width:28px;height:28px;border-radius:8px;line-height:0;box-shadow:0 2px 8px #0008;transition:transform .15s}
+.plg img{width:100%;height:100%;border-radius:8px;animation:none}
+.plg.mine{box-shadow:0 0 0 2px var(--seen),0 2px 8px #0008}
+.plg.paid::after{content:'€';position:absolute;right:-4px;bottom:-4px;width:14px;height:14px;border-radius:50%;background:#000c;color:#fff;font:700 9px/14px Inter,sans-serif;text-align:center}
+.plg.jwq{display:grid;place-items:center;background:#ffffff1f;border:1px solid #ffffff26}
+.plg.jwq svg{width:13px;height:13px;fill:#fff;stroke:none}
+.plg:active{transform:scale(.9)}
+.cardx .tline .ttl{font-size:24px}
+/* Liste: Filter → Genre */
+.fopts .fgbtn{width:auto;border-radius:99px;padding:0 10px 0 13px;gap:3px;font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;max-width:150px}
+.fopts .fgbtn svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;transition:transform .3s}
+.fopts .fgbtn.open svg{transform:rotate(180deg)}
+.fopts .fgbtn.on{color:var(--bg)}
+.fopts button:nth-child(3){transform:translateX(-138px) scale(.3)}
+.lfilt.open .fopts button:nth-child(3){transition-delay:.12s;transform:none}
+.fbtn2 .gem{font-size:12px;font-weight:600;color:#ffc2bd;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lgen{display:none;flex-direction:column;gap:8px;margin:0 0 12px;padding:12px;border-radius:16px;background:rgba(40,36,38,.6);border:1px solid rgba(255,255,255,.08);overflow:visible}
+.lgen.on{display:flex;animation:fpop .3s cubic-bezier(.2,1.2,.4,1)}
+.lgh{display:flex;align-items:center;justify-content:space-between}
+.lgh b{font-size:14px}
+.lgh button{font-size:12.5px;color:var(--later);height:auto;padding:0;background:none}
+.lgc{display:flex;flex-wrap:wrap;gap:6px}
+.lgc button{flex:none;display:flex;align-items:center;gap:5px;height:32px;padding:0 12px;border-radius:99px;background:rgba(255,255,255,.07);font-size:13px;font-weight:500;color:#ddd;transition:background .2s,transform .15s}
+.lgc button small{font-size:11px;color:var(--mut);font-weight:600}
+.lgc button.on{background:var(--loved);color:#fff}
+.lgc button.on small{color:#fff9}
+.lgc button:active{transform:scale(.94)}
+/* „Schon geschaut“ bei Für dich: auffälliger Knopf oben in der Seitenleiste */
+.side .b-seen svg{background:linear-gradient(145deg,#4ea8ff,#2f6bff);color:#fff;stroke-width:2.6;box-shadow:0 0 0 3px #4ea8ff40,0 6px 18px #2f6bff88;animation:seenglow 2.8s ease-in-out infinite}
+.side .b-seen span{font-weight:700;color:#cfe5ff;line-height:1.15;text-align:center}
+.side .b-seen:active svg{transform:scale(.88)}
+@keyframes seenglow{0%,100%{box-shadow:0 0 0 3px #4ea8ff40,0 6px 18px #2f6bff88}50%{box-shadow:0 0 0 6px #4ea8ff22,0 6px 22px #2f6bffaa}}
+.fyc.gone-seen .in{transition:opacity .3s,transform .3s;opacity:.35;transform:scale(.97)}
+.lfilt.open .fbtn2 .gem{display:none}
+
+/* ===== v39 ===== */
+/* Ruckel-Fix: Logo-Platz neben dem Titel ist immer gleich breit → Titel bricht nie nachträglich um */
+.plogos,.plogos:empty{display:flex;width:94px;justify-content:flex-end}
+.cardx .plogos:empty{width:0}
+/* Grund-Pille („Regie: …“) dezent im Hintergrund */
+/* Grund: schlichte Zeile, kein Knopf-Look */
+.reason{display:flex;align-items:center;gap:6px;max-width:100%;margin:0;padding:0 2px;background:none;border:0;border-radius:0;color:rgba(255,255,255,.6);font-size:12.5px;font-weight:500;letter-spacing:.01em;text-shadow:0 1px 6px #000a}
+.reason svg{flex:none;width:13px;height:13px;fill:rgba(255,255,255,.55);stroke:none}
+.reason span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Genre-Farben */
+.tag.gt{background:color-mix(in srgb,var(--gc) 22%,transparent);color:color-mix(in srgb,var(--gc) 70%,#fff);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gc) 35%,transparent)}
+.fchip.gch{background:color-mix(in srgb,var(--gc) 14%,#ffffff08)!important;color:color-mix(in srgb,var(--gc) 60%,#fff)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gc) 30%,transparent)}
+.fchip.gch.on{background:var(--gc)!important;color:#111!important;font-weight:700}
+.lgc button[style]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gc) 35%,transparent);color:color-mix(in srgb,var(--gc) 60%,#fff)}
+.lgc button[style].on{background:var(--gc);color:#111}
+/* Genre-Auswahl */
+.gsec{margin:14px 2px 8px;font-size:12px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
+.gsec:first-child{margin-top:2px}
+.ghint{margin:0 2px 4px;font-size:12.5px;color:var(--mut)}
+.gfoot{position:sticky;bottom:-1px;display:grid;grid-template-columns:1fr 1.6fr;gap:8px;margin:16px -2px 0;padding:10px 0 4px;background:linear-gradient(transparent,var(--card) 30%)}
+.gfoot .btn{height:46px}
+.btn.ghost{background:#ffffff12;color:var(--ink)}
+/* Suche: Genre-Treffer */
+.kwgo{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;margin:4px 0 10px;padding:12px 14px;border-radius:14px;background:linear-gradient(90deg,#ffffff14,#ffffff06);text-align:left}
+.kwgo b{font-size:15px}.kwgo span{font-size:12.5px;color:var(--mut)}
+/* 4 Stufen */
+.act.hat .emo{font-size:22px}
+.act span{text-align:center;line-height:1.15}
+.a-hat{color:#9bc26b}
+.abtns{grid-template-columns:repeat(5,minmax(0,1fr))}
+.abtns button{font-size:11px}
+.qb .q-hated{color:#8fb35e}.qb button.q-hated.on{background:#8fb35e}
+.stamp.s-hated{left:50%;top:30%;color:#9bc26b;transform:translateX(-50%);white-space:nowrap}
+.spill.s-hated{background:#9bc26b22;color:#9bc26b}
+.gi .gs.s-hated,.dri .gs.s-hated{font-size:12px}
+.fch{gap:4px}.fch button{width:32px;height:34px}
+/* „Schon geschaut“ → wie war er? */
+.ratepop{position:absolute;right:58px;display:flex;gap:6px;padding:7px;border-radius:18px;background:rgba(22,20,22,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid #ffffff1a;animation:rpop .22s cubic-bezier(.2,.8,.2,1)}
+.ratepop button{display:flex;flex-direction:column;align-items:center;gap:3px;width:56px;padding:6px 0;border-radius:12px;font-size:10px;line-height:1.1;color:#ddd;text-align:center}
+.ratepop button:active{background:#ffffff14;transform:scale(.94)}
+.ratepop .emo{font-size:22px;font-style:normal}
+.ratepop svg{width:26px;height:26px;padding:3px}
+.ratepop [data-r="seen"] svg{color:var(--seen)}.ratepop [data-r="loved"] svg{color:var(--loved);fill:var(--loved);fill-opacity:.25}
+@keyframes rpop{from{opacity:0;transform:translateX(10px) scale(.92)}}
+/* Profil: 3 Tabs */
+.ptabs{grid-template-columns:repeat(3,1fr)}
+.ptabs i{left:16.667%}
+.ptabs[data-i="1"] i{left:50%}.ptabs[data-i="2"] i{left:83.333%}
+.ptabs button .emo{font-size:16px;font-style:normal;filter:grayscale(1) opacity(.6);transition:filter .2s}
+.ptabs button.on .emo{filter:none}
+.ptabs button[data-t="likes"].on svg{color:var(--later);fill:var(--later)}
+.side .b-like.on svg{color:var(--later);fill:var(--later)}
+.fopts button:nth-child(4){transform:translateX(-178px) scale(.3)}
+.fopts button:nth-child(5){transform:translateX(-218px) scale(.3)}
+.lfilt.open .fopts button:nth-child(3){transition-delay:.1s}
+.lfilt.open .fopts button:nth-child(4){transition-delay:.14s;transform:none}
+.lfilt.open .fopts button:nth-child(5){transition-delay:.18s;transform:none}
+#ltabs2 .fopts .fgbtn{max-width:110px;overflow:hidden;text-overflow:ellipsis}
+.fygen{max-width:104px}
+.fygen.on{background:rgba(255,255,255,.92);color:#111}
+.gfoot{grid-template-columns:1fr 2.4fr}
+.ratepop svg{width:28px;height:28px;padding:2px;stroke-width:2.4}
+.qb{gap:3px}.qb button{width:34px;height:34px}.qb svg{width:17px;height:17px}.qb .emo{font-size:15px}
+
+/* Teilen-Menü (wie TikTok) */
+.shs{position:fixed;inset:0;z-index:80;background:#0000;transition:background .25s}
+.shs.on{background:#0008}
+.shp{position:absolute;left:0;right:0;bottom:0;padding:8px 18px calc(16px + env(safe-area-inset-bottom));background:#1c1a1c;border-radius:22px 22px 0 0;border-top:1px solid #ffffff14;transform:translateY(100%);transition:transform .3s cubic-bezier(.2,.8,.2,1);max-width:520px;margin:0 auto}
+.shs.on .shp{transform:none}
+.sht{margin:0 0 16px;text-align:center;font-size:14px;font-weight:600;color:var(--ink)}
+.shrow{display:flex;gap:22px;padding:0 4px 6px}
+.shrow button{display:flex;flex-direction:column;align-items:center;gap:8px;width:76px;font-size:11.5px;color:#ddd;text-align:center;line-height:1.2}
+.shi{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;font-style:normal;transition:transform .15s}
+.shi svg{width:26px;height:26px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.sh-link{background:#3a3a40}
+.sh-seen{background:linear-gradient(145deg,#4ea8ff,#2f6bff)}
+.shrow button:active .shi{transform:scale(.9)}
+.shx{display:block;width:100%;height:48px;margin-top:14px;border-radius:14px;background:#ffffff0f;font-size:15px;font-weight:600;color:var(--ink)}
+.shrate{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.shrate button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:84px;border-radius:16px;background:#ffffff0d;font-size:12px;font-weight:600;color:#ddd;line-height:1.15;text-align:center;border:2px solid transparent;transition:transform .12s}
+.shrate button:active{transform:scale(.94)}
+.shrate .emo{font-size:26px;font-style:normal}
+.shrate svg{width:28px;height:28px}
+.shrate .r-seen svg{color:var(--seen)}.shrate .r-loved svg{color:var(--loved);fill:var(--loved);fill-opacity:.25}
+.shrate button.on{border-color:#ffffff55}
+
+/* v39b: Logos in eigener Zeile unter dem Titel (feste Höhe → nichts springt) */
+.fyc .plogos,.cardx .plogos,.fyc .plogos:empty,.cardx .plogos:empty{display:flex;width:auto;justify-content:flex-start;gap:6px;height:26px;margin:6px 0 2px;padding:0}
+.fyc .plogos .plg,.cardx .plogos .plg{width:26px;height:26px;border-radius:7px}
+.fyc .plogos .plg img,.cardx .plogos .plg img{border-radius:7px}
+/* Fenster „Wo läuft …?“ */
+.shpl{display:flex;flex-direction:column;gap:6px}
+.shpv{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:14px;background:#ffffff0b;color:var(--ink);text-decoration:none;border:1.5px solid transparent}
+.shpv.pk{border-color:#ffffff40;background:#ffffff14}
+.shpv img,.shpv i{flex:none;width:40px;height:40px;border-radius:10px;display:grid;place-items:center;background:#ffffff1a}
+.shpv i svg{width:18px;height:18px;fill:#fff;stroke:none}
+.shpv span{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.shpv b{font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shpv small{font-size:12px;color:var(--mut)}
+.shpv em{flex:none;display:flex;align-items:center;gap:2px;font-style:normal;font-size:13px;font-weight:600;color:var(--mut)}
+.shpv em svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2}
+.shpv.jw{margin-top:8px;background:none;border:1px solid #ffffff14}
+.shpv:active{transform:scale(.98)}
+/* Profil: 🔥-Tab nur Emoji, größer */
+.ptabs button[data-t="loved"] .emo{font-size:22px}
+/* Leere Liste: Popcorn */
+.pempty{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:4px;padding:22px 0 18px;text-align:center}
+.pempty .popc{width:180px;height:auto;margin-bottom:8px;animation:popin .5s cubic-bezier(.2,.8,.2,1)}
+.pempty b{font-size:16px;font-weight:700;color:var(--ink)}
+.pempty small{font-size:12.5px;color:var(--mut)}
+@keyframes popin{from{opacity:0;transform:translateY(8px) rotate(-3deg)}}
+
+/* Haken oben rechts (wie bei Apple), erscheint erst nach einer Auswahl */
+.fhb{display:flex;align-items:center;gap:8px}
+.fok{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:#0a84ff;color:#fff;box-shadow:0 4px 14px #0a84ff66;animation:fokin .28s cubic-bezier(.2,1.4,.4,1)}
+.fok svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}
+.fok:active{transform:scale(.9)}
+.fok[hidden]{display:none}
+@keyframes fokin{from{transform:scale(.3);opacity:0}}
+/* Anbieter-Fenster */
+.pvl{display:flex;flex-direction:column;gap:6px}
+.pvr{display:flex;align-items:center;gap:12px;padding:8px 10px 8px 8px;border-radius:14px;background:#ffffff0a;color:var(--ink);text-decoration:none;border:1.5px solid transparent;transition:transform .12s}
+.pvr:active{transform:scale(.98)}
+.pvr img{flex:none;width:40px;height:40px;border-radius:10px}
+.pvr b{flex:1;min-width:0;font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pvr > svg{flex:none;width:16px;height:16px;fill:none;stroke:var(--mut);stroke-width:2.2}
+.pvr.pk{background:#ffffff14}
+.pc{flex:none;font-style:normal;font-size:11.5px;font-weight:700;padding:4px 9px;border-radius:99px;white-space:nowrap}
+.pc.free{background:#30d15822;color:#4cd964}
+.pc.sub{background:#ffffff12;color:#cfcfcf}
+.pc.pay{background:#ff9f0a1f;color:#ffb340}
+.myl{padding:6px;border-radius:18px;background:#30d1580d;box-shadow:inset 0 0 0 1.5px #30d15866}
+.myl .pvr{background:#30d15812}
+.pvjw{display:flex;align-items:center;justify-content:center;gap:4px;margin:14px 0 4px;font-size:13px;font-weight:600;color:var(--mut);text-decoration:none}
+.pvjw svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.2}
+.pvtip{margin:6px 2px 2px;font-size:12px;color:var(--mut);text-align:center}
+
+/* Lieblingsgenres im Profil: Genre-Farben */
+.gc.gcol{background:color-mix(in srgb,var(--gc) 20%,transparent)!important;color:color-mix(in srgb,var(--gc) 65%,#fff)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gc) 40%,transparent);border-color:transparent!important}
+
+.fsearch[hidden]{display:none!important}
+.pvt{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.pvt b{max-width:100%}
+.pc{padding:2px 8px;font-size:11px}
+
+/* Haken: unten rechts im Fenster, größer */
+.fok{position:absolute;right:16px;bottom:16px;z-index:4;width:54px;height:54px;box-shadow:0 6px 20px #0a84ff77,0 0 0 4px #0a84ff22}
+.fok svg{width:24px;height:24px;stroke-width:3}
+.fbox:has(.fok:not([hidden])) .fbody{padding-bottom:62px}

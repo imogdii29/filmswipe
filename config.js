@@ -1,7 +1,7 @@
 // Hier einmal deinen TMDB-Schlüssel eintragen – dann muss ihn in der App niemand mehr eingeben.
 // Kostenlos: Konto auf themoviedb.org anlegen → Einstellungen → API → "API-Schlüssel" oder "API-Lesezugriffstoken" kopieren.
 // Beispiel: window.TMDB_KEY = 'abc123...';
-window.TMDB_KEY = '';
+window.TMDB_KEY = '8fa1123aa36f98807065ee6fa4e3070d';
 
 
 // Konten & Cloud-Speicher (Supabase, kostenlos): Projekt anlegen auf supabase.com →
