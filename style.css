@@ -363,7 +363,6 @@ img{-webkit-user-drag:none;user-select:none}
 #nav a.on svg{color:var(--loved)}
 #nav a.on .tf{fill:currentColor;fill-opacity:.9}
 #nav a.on .ti path:not(.tf),#nav a.on .ti circle:not(.tf){stroke:currentColor}
-#nav a[data-v="entdecken"].on .ti path:not(.tf){stroke:#2a1210}
 #nav a[data-v="fuerdich"].on .ti path[fill]{fill:#2a1210;stroke:#2a1210}
 #nav a:active .ti{transform:scale(.88)}
 .acts{justify-content:space-between;padding:10px 14px 8px}
@@ -567,8 +566,6 @@ input.fin:focus{border-color:#ffffff40}
 .rspin svg{filter:drop-shadow(0 2px 4px #0007)}
 @keyframes pkfade{0%{opacity:1;transform:scale(1.12)}100%{opacity:.5;transform:scale(.9)}}
 .rspin .pk{transform-box:fill-box;transform-origin:center}
-.popk{position:fixed;z-index:60;pointer-events:none;will-change:transform,opacity;filter:drop-shadow(0 2px 4px #0008)}
-.popk svg{width:100%;height:100%;overflow:visible}
 /* Login */
 .auth{z-index:45;background:radial-gradient(120% 80% at 50% 0%,#3a1d22 0%,#0f0d0e 60%);transition:opacity .3s ease}
 .auth.gone{opacity:0}
@@ -629,8 +626,6 @@ input.fin:focus{border-color:#ffffff40}
 .fseg3 button{height:36px;border-radius:10px;font-size:13px;font-weight:600;color:var(--mut)}
 .fseg3 button.on{background:var(--ink);color:var(--bg)}
 #fdone{width:100%}
-/* Popcorn-Explosion: kleiner */
-.popk{filter:drop-shadow(0 1px 2px #0008)}
 .c-disliked{color:#c58b4c}
 .fbig.one{grid-template-columns:1fr}
 .c-no{color:var(--no)}
@@ -823,9 +818,6 @@ a.pl:active{transform:scale(.95)}
 .prow2 a.mine{border-color:var(--seen)}
 .prow2 a:active{transform:scale(.94)}
 h4 small{font-weight:500;color:var(--mut);font-size:12px;margin-left:4px}
-.dcast .call{flex:none;width:72px;font-size:11.5px;color:#ddd;text-align:center}
-.dcast .call i{display:grid;place-items:center;width:64px;height:64px;margin:0 auto 6px;border-radius:50%;background:var(--card2);border:1px dashed #ffffff40;font:700 15px Outfit,sans-serif;font-style:normal;color:var(--ink)}
-.dcast.all{flex-wrap:wrap;overflow:visible;row-gap:14px;justify-content:flex-start}
 
 /* ---- v33: Beschreibung bei „Für dich“ aufklappen (wie TikTok) ---- */
 .fyc .plot{cursor:pointer;transition:color .2s}
@@ -920,7 +912,7 @@ img.fin{animation:imgin .28s ease}
 .fygen span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fygen.on{background:var(--loved);border-color:transparent}
 .fygen:active{transform:scale(.94)}
-.gpick .fchip.on,.ghome .fchip.on{background:var(--loved);color:#fff;font-weight:600}
+.gpick .fchip.on{background:var(--loved);color:#fff;font-weight:600}
 .lgen{flex:none;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -2px 10px;padding:0 2px}
 .lgen::-webkit-scrollbar{display:none}
 .lgen:empty{display:none}
@@ -932,8 +924,6 @@ img.fin{animation:imgin .28s ease}
 .meant{display:block;width:100%;text-align:left;margin:10px 0 2px;padding:12px 14px;border-radius:14px;background:#ffc2471a;color:#ffe2a6;font-size:15px}
 .meant b{color:var(--later)}
 .gfset{display:block;width:100%;text-align:left;margin:6px 0 4px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.06);color:var(--mut);font-size:13px}
-.results .ghome{padding:0;margin:6px 0 6px}
-.results .ghome .fchip{background:rgba(255,255,255,.08);color:var(--ink);height:auto}
 .auw{position:relative;display:flex;align-items:center}
 .auw[hidden]{display:none}
 .auw > span{position:absolute;left:15px;color:var(--mut);font-size:16px;pointer-events:none}
@@ -1020,15 +1010,13 @@ img.fin{animation:imgin .28s ease}
 .kwgo{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;margin:4px 0 10px;padding:12px 14px;border-radius:14px;background:linear-gradient(90deg,#ffffff14,#ffffff06);text-align:left}
 .kwgo b{font-size:15px}.kwgo span{font-size:12.5px;color:var(--mut)}
 /* 4 Stufen */
-.act.hat .emo{font-size:22px}
 .act span{text-align:center;line-height:1.15}
-.a-hat{color:#9bc26b}
 .abtns{grid-template-columns:repeat(5,minmax(0,1fr))}
 .abtns button{font-size:11px}
-.qb .q-hated{color:#8fb35e}.qb button.q-hated.on{background:#8fb35e}
-.stamp.s-hated{left:50%;top:30%;color:#9bc26b;transform:translateX(-50%);white-space:nowrap}
-.spill.s-hated{background:#9bc26b22;color:#9bc26b}
-.gi .gs.s-hated,.dri .gs.s-hated{font-size:12px}
+.qb .q-okay{color:#e3c15a}.qb button.q-okay.on{background:#e3c15a}
+.stamp.s-okay{left:50%;top:30%;color:#e3c15a;transform:translateX(-50%);white-space:nowrap}
+.spill.s-okay{background:#e3c15a22;color:#e3c15a}
+.gi .gs.s-okay,.dri .gs.s-okay{font-size:12px}
 .fch{gap:4px}.fch button{width:32px;height:34px}
 /* „Schon geschaut“ → wie war er? */
 .ratepop{position:absolute;right:58px;display:flex;gap:6px;padding:7px;border-radius:18px;background:rgba(22,20,22,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid #ffffff1a;animation:rpop .22s cubic-bezier(.2,.8,.2,1)}
@@ -1165,3 +1153,49 @@ img.fin{animation:imgin .28s ease}
 .fyc .ttl[data-more]{cursor:pointer}
 .fyc .ttl[data-more]::after{content:"›";margin-left:.25em;font-weight:500;opacity:.6}
 .fyc .ttl[data-more]:active{opacity:.7}
+/* Schwebendes Film-Fenster bei „Für dich“ */
+.fyc .pwrap .poster,.fyc .pwrap .ph{cursor:pointer}
+.det.pop{padding:calc(20px + var(--safe-t)) 18px calc(20px + var(--safe-b));place-items:center}
+.det.pop .dbox{max-width:390px;height:auto;max-height:min(680px,100%);border-radius:28px;border:1px solid rgba(255,255,255,.12);box-shadow:0 30px 80px #000d;transform:translateY(24px) scale(.92)}
+.det.pop.on .dbox{transform:none}
+.det.pop .dhero{height:min(52vh,420px);min-height:300px}
+.det.pop .dhtxt{padding:0 14px 12px}
+.det.pop .dhtxt h3{font-size:26px;margin-bottom:10px}
+.det.pop .dx{margin:12px 12px -48px auto;top:12px}
+.det.pop .dhero.ready:not(.hq) .dhimg{inset:18px 0 auto;height:58%}
+.det.pop .dmid{padding-bottom:22px}
+/* Filme bewerten: Kopfzeile & Plus-Kachel */
+.rtop{position:relative;justify-content:center;min-height:48px}
+.rtop .brand{font-size:19px}
+.rback{position:absolute;left:8px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:2px;min-height:44px;padding:0 10px 0 4px;color:var(--ink);text-decoration:none;font-size:15px;font-weight:600}
+.rback svg{width:22px;height:22px}
+.gi.gplus{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;width:100%;padding:0;border:1.5px dashed rgba(255,255,255,.35);background:rgba(255,255,255,.03);color:rgba(255,255,255,.7);font-size:12px;font-weight:600;line-height:1.25;text-align:center;transition:transform .15s,background .2s}
+.gplus svg{width:28px;height:28px}
+.gplus:active{transform:scale(.95);background:rgba(255,255,255,.08)}
+.c-okay,.fx-okay{color:#e3c15a}
+/* Suche: kompakter, Genres als eine Zeile zum Wischen */
+.sbox{margin:2px 16px 8px}
+.sbox input{height:44px}
+.gbar{flex:none;display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:0 16px 8px;overscroll-behavior-x:contain}
+.gbar::-webkit-scrollbar,.dcast::-webkit-scrollbar{display:none}
+.gbar .fchip{flex:none;min-height:34px;padding:0 13px;font-size:13px}
+.res{gap:11px;padding:7px 0}
+.res .th,.res .th.ph{width:40px;height:60px;border-radius:6px}
+.res .th.ph{font-size:7px;padding:3px}
+.res .rt{min-width:0}
+.res .rt b{font-size:14.5px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.res .rt small{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res:active{opacity:.75}
+.rbadge{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:#ffffff0d;color:var(--no);pointer-events:none}
+.rbadge svg{width:15px;height:15px}.rbadge .emo{font-size:14px;font-style:normal}
+.rbadge.s-seen{color:var(--seen)}.rbadge.s-loved{color:var(--loved)}
+/* Besetzung: Pfeil zum Weiterscrollen */
+.castw{position:relative}
+.cnext{position:absolute;right:-12px;top:12px;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:rgba(40,36,38,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.16);color:var(--ink);transition:opacity .2s,transform .15s}
+.cnext svg{width:18px;height:18px;stroke-width:2.4}
+.cnext:active{transform:scale(.9)}
+.cnext.off{opacity:0;pointer-events:none}
+/* Filme bewerten: ganzer Bildschirm, nach rechts rauswischen */
+#app.rating #nav{display:none}
+#v-entdecken{z-index:3;background:var(--bg);padding-bottom:var(--safe-b);touch-action:none}
+.view.under{display:flex;z-index:1;filter:brightness(.55)}

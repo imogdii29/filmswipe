@@ -2,7 +2,7 @@
   "name": "FilmSwipe",
   "short_name": "FilmSwipe",
   "description": "Swipe dich durch Filme und Serien und finde, was du als Nächstes schaust.",
-  "start_url": "./#entdecken",
+  "start_url": "./#fuerdich",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",

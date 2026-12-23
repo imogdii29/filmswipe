@@ -5,9 +5,9 @@ const $$ = s => [...document.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
 const UNLOCK = 5;
-/* 4 Stufen: Richtig schlecht 🤮 · Schlecht 💩 · Gut ✓ · Richtig gut 🔥 */
-const LABEL = {seen:'Gut', loved:'Richtig gut', notseen:'Nicht gesehen', later:'Gemerkt', dismissed:'Kein Interesse', disliked:'Schlecht', hated:'Richtig schlecht'};
-const RATE4 = ['hated', 'disliked', 'seen', 'loved'];
+/* 4 Stufen: Schlecht 💩 · Okay 😐 · Gut ✓ · Richtig gut 🔥 */
+const LABEL = {seen:'Gut', loved:'Richtig gut', notseen:'Nicht gesehen', later:'Gemerkt', dismissed:'Kein Interesse', disliked:'Schlecht', okay:'Okay'};
+const RATE4 = ['disliked', 'okay', 'seen', 'loved'];
 const ICON = {
   seen:'<svg viewBox="0 0 24 24"><path d="M4 12.5 9.5 18 20 6.5"/></svg>',
   loved:'<svg viewBox="0 0 24 24"><path d="M12 22c4.4 0 7-2.9 7-6.8 0-3.5-2.3-5.9-4-8.2-.4 1.6-1.3 2.8-2.5 3.3C12.9 7 11.6 4.3 9 2c.3 3.3-1.6 5.2-3.2 7.4C4.6 11 4 12.8 5 15.6 5.9 19.6 8.6 22 12 22z"/></svg>',
@@ -15,7 +15,7 @@ const ICON = {
   like:'<svg viewBox="0 0 24 24"><path d="M6.5 3.5h11a1 1 0 0 1 1 1V21l-6.5-4.2L5.5 21V4.5a1 1 0 0 1 1-1z"/></svg>',
   notseen:'<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   disliked:'<i class="emo">💩</i>',
-  hated:'<i class="emo">🤮</i>',
+  okay:'<i class="emo">😐</i>',
   dismissed:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>'
 };
 
@@ -52,8 +52,9 @@ let idbT = 0;
 const idbSave = () => { clearTimeout(idbT); idbT = setTimeout(() => idb.set('state', JSON.parse(JSON.stringify(S))), 400) };
 const save = () => { store.set('fs_state', S); idbSave(); pushBackup(); cloudPush() };
 const MIG_LOVED = 1797804100000;   // 20.12.2026: altes „Gefeiert“ → „Gut“ (Nutzerwunsch); neueres „Richtig gut“ bleibt
-const migLoved = st0 => { let n = 0; for (const r of Object.values(st0.r || {})) if (r.s === 'loved' && (r.at || 0) < MIG_LOVED){ r.s = 'seen'; n++ } return n };
-if (migLoved(S)) store.set('fs_state', S);
+/* „Richtig schlecht“ gibt es nicht mehr → wird überall zu „Schlecht“ (auch aus der Cloud, von älteren Versionen auf anderen Geräten) */
+const migRates = st0 => { let n = 0; for (const r of Object.values(st0.r || {})){ if (r.s === 'loved' && (r.at || 0) < MIG_LOVED){ r.s = 'seen'; n++ } if (r.s === 'hated'){ r.s = 'disliked'; n++ } } return n };
+if (migRates(S)) store.set('fs_state', S);
 const touchP = f => { (S.pAt ||= {})[f] = Date.now() };   // Profil-Feld geändert (für den Abgleich zwischen Geräten)
 const bkReady = !BACKUP ? Promise.resolve() : fetch('/api/backup').then(r => r.ok ? r.json() : null).then(b => {
   const nb = Object.keys(b?.r || {}).length, nl = Object.keys(S.r).length;
@@ -142,7 +143,7 @@ function cloudPush(){ if (!CLOUD || !AUTH) return; clearTimeout(clT); clT = setT
 const authFromLink = (async () => {
   if (!CLOUD || !/access_token=/.test(location.hash)) return false;
   const q = new URLSearchParams(location.hash.slice(1));
-  window.history.replaceState(null, '', location.pathname + location.search + '#entdecken');
+  window.history.replaceState(null, '', location.pathname + location.search + '#fuerdich');
   try{
     const u = await (await fetch(SB.url + '/auth/v1/user', {headers:{apikey:SB.key, Authorization:'Bearer ' + q.get('access_token')}})).json();
     setSession({access_token:q.get('access_token'), refresh_token:q.get('refresh_token'), expires_in:+q.get('expires_in') || 3600, user:u});
@@ -174,7 +175,7 @@ function mergeState(c){
     }
   }
   if (c.intro) S.intro = true;
-  migLoved(S);
+  migRates(S);
   n += mergeTwins();
   return n;
 }
@@ -205,7 +206,7 @@ const CAT = new Map(CATALOG.map(i => [i.id, i]));
 const POOL = new Map();                       // TMDB-Trends & Empfehlungen (nicht gespeichert)
 const item = id => CAT.get(id) || S.items[id] || POOL.get(id);
 const st = id => S.r[id]?.s;
-const WATCH = s => s==='seen'||s==='loved'||s==='disliked'||s==='hated';
+const WATCH = s => s==='seen'||s==='loved'||s==='disliked'||s==='okay';
 const isWatched = id => WATCH(st(id));
 const typeName = it => it.k === 'tv' ? 'Serie' : 'Film';
 
@@ -556,7 +557,7 @@ async function details(it){
 async function detailsBase(it){
   if (!S.key) return wdEnrich(it);
   const key = 'd:'+it.id;
-  if (TM[key] && TM[key].v === 2 && Date.now() - TM[key].at < 864e5) return TM[key];
+  if (TM[key] && TM[key].v === 3 && Date.now() - TM[key].at < 864e5) return TM[key];
   const id = await tmdbId(it); if (!id) return wdEnrich(it);
   const j = await tmdb(`/${it.k==='tv'?'tv':'movie'}/${id}`, {append_to_response:'credits,watch/providers'});
   const pr = j['watch/providers']?.results?.DE || {};
@@ -564,8 +565,8 @@ async function detailsBase(it){
   const pv = (list, t) => (list||[]).map(p => ({n:p.provider_name, logo:p.logo_path ? IMG+'w92'+p.logo_path : null, t, url:provUrl(p.provider_name, it)}));
   const provs = [...pv(pr.flatrate,'abo'), ...pv(pr.free,'gratis'), ...pv(pr.ads,'gratis'), ...pv(pr.rent,'leihen'), ...pv(pr.buy,'kaufen')]
     .filter((p, i, a) => a.findIndex(x => x.n === p.n) === i);
-  const d = {v:2, at:Date.now(), cast:(j.credits?.cast||[]).slice(0,4).map(c=>c.name),
-    castFull:(j.credits?.cast||[]).slice(0,10).map(c => ({n:c.name, r:c.character, img:c.profile_path ? IMG+'w185'+c.profile_path : null})),
+  const d = {v:3, at:Date.now(), cast:(j.credits?.cast||[]).slice(0,4).map(c=>c.name),
+    castFull:(j.credits?.cast||[]).slice(0,40).map(c => ({n:c.name, r:c.character, img:c.profile_path ? IMG+'w185'+c.profile_path : null})),
     provs, link: pr.link || null,
     prov:[...new Set((pr.flatrate||[]).concat(pr.free||[], pr.ads||[]).map(p=>p.provider_name))],
     plot:j.overview||'', coll:j.belongs_to_collection ? {id:j.belongs_to_collection.id, name:j.belongs_to_collection.name} : null,
@@ -943,11 +944,11 @@ function taste(){
   const gw = {}, aw = {}, yw = {}, kw = {}; let nY = 0;
   for (const [id, r] of Object.entries(S.r)){
     const it = item(id); if (!it) continue;
-    const w = ({loved:3, seen:1.5, disliked:-.8, hated:-2, notseen:-.15, dismissed:-1, later:1}[r.s] || 0) * (S.profile.favs?.includes(id) || S.profile.favS?.includes(id) ? 2 : 1);
+    const w = ({loved:3, seen:1.5, okay:.4, disliked:-1.4, notseen:-.15, dismissed:-1, later:1}[r.s] || 0) * (S.profile.favs?.includes(id) || S.profile.favS?.includes(id) ? 2 : 1);
     (it.g||[]).forEach(g => gw[g] = (gw[g]||0) + w);
     if (r.s === 'loved' || r.s === 'seen') (it.a||[]).forEach(a => aw[a] = (aw[a]||0) + (r.s==='loved'?3:1));
     // In welchen Jahren schaut die Person? (gesehen = ja, nicht gesehen = eher nicht)
-    if (it.y){ const dec = Math.floor(it.y / 5) * 5; const yv = {loved:1.5, seen:1, disliked:.8, hated:.6, notseen:-.35}[r.s] || 0; yw[dec] = (yw[dec]||0) + yv; nY += Math.abs(yv) }
+    if (it.y){ const dec = Math.floor(it.y / 5) * 5; const yv = {loved:1.5, seen:1, okay:.9, disliked:.7, notseen:-.35}[r.s] || 0; yw[dec] = (yw[dec]||0) + yv; nY += Math.abs(yv) }
     if (WATCH(r.s)) kw[it.k] = (kw[it.k]||0) + 1;
   }
   for (const [id, t] of Object.entries(S.likes || {})){ if (t <= 0) continue; const it = item(id); if (!it) continue; (it.g||[]).forEach(g => gw[g] = (gw[g]||0) + 1.2); (it.a||[]).forEach(a => aw[a] = (aw[a]||0) + 1) }
@@ -958,8 +959,8 @@ function taste(){
   for (const y in yw) yw[y] /= ymax;
   return {gw, aw, yw, kw, nY};
 }
-/* Wie sehr mochte man etwas? 🔥 zählt gut dreimal so viel wie „Gut“; 💩 und 🤮 ziehen ab. „Nicht gesehen“ sagt nichts über den Geschmack. */
-const LOVE = {loved:1, seen:.3, disliked:-.6, hated:-1, dismissed:-.35};
+/* Wie sehr mochte man etwas? 🔥 zählt gut dreimal so viel wie „Gut“; 😐 ist neutral, 💩 zieht ab. „Nicht gesehen“ sagt nichts über den Geschmack. */
+const LOVE = {loved:1, seen:.3, okay:0, disliked:-.8, dismissed:-.35};
 const isFav = id => S.profile.favs?.includes(id) || S.profile.favS?.includes(id);
 /* Persönlicher Geschmack für „Für dich“: zählt nicht, wie VIEL man aus einem Genre kennt, sondern wie GUT man es fand –
    immer im Vergleich zur eigenen Durchschnitts-Bewertung. */
@@ -1097,7 +1098,7 @@ function cardHTML(it, back){
   return `<div class="cardx ${back?'back':''}" data-id="${esc(it.id)}">
     <div class="bg" ${pu ? `style="background-image:url('${esc(pu)}')"` : ''}></div>
     <div class="stamp s-seen">✓ Gut</div><div class="stamp s-notseen">Nicht gesehen</div>
-    <div class="stamp s-loved">🔥 Richtig gut</div><div class="stamp s-like">🔖 Watchlist</div><div class="stamp s-disliked">💩 Schlecht</div><div class="stamp s-hated">🤮 Richtig schlecht</div>
+    <div class="stamp s-loved">🔥 Richtig gut</div><div class="stamp s-like">🔖 Watchlist</div><div class="stamp s-disliked">💩 Schlecht</div><div class="stamp s-okay">😐 Okay</div>
     <div class="cbtns"><button class="cb c-like" data-rate="like" aria-label="Auf die Watchlist" title="Auf die Watchlist">${ICON.like}</button></div>
     <div class="in">
       <div class="pwrap">${posterSlot(it)}</div>
@@ -1170,20 +1171,22 @@ function updateCount(){
   const n = Object.keys(S.r).length, w = Object.values(S.r).filter(r => WATCH(r.s)).length;
   $('#undo').disabled = !history.length;
   const u = $('#unlock'), done = w >= UNLOCK;
+  if (done && u.dataset.open && cur === 'entdecken') toast('„Für dich“ ist jetzt bereit 🍿');
+  if (done) delete u.dataset.open; else u.dataset.open = '1';
   u.classList.toggle('done', done); u.hidden = done;
   u.querySelector('i').style.width = Math.min(100, w/UNLOCK*100) + '%';
   u.querySelector('span').textContent = done ? `„Für dich“ ist bereit – ${w} gesehene Titel` : `Noch ${UNLOCK-w} gesehene Titel bis zu deiner „Für dich“-Seite`;
 }
 /* Kleine, ruhige Effekte beim Bewerten (Feuer, Haken, 💩, Lesezeichen) */
 function burst(btn, s){
-  if (!btn || !['loved','seen','disliked','hated','later','like'].includes(s)) return;
+  if (!btn || !['loved','seen','disliked','okay','later','like'].includes(s)) return;
   const app = $('#app'), a = app.getBoundingClientRect(), r = (btn.querySelector('svg,.emo') || btn).getBoundingClientRect();
   const cx = r.left + r.width/2 - a.left, cy = r.top + r.height/2 - a.top;
   const ring = document.createElement('i'); ring.className = 'fx-ring fx-' + s;
   ring.style.cssText = `left:${cx}px;top:${cy}px;width:${r.width}px;height:${r.height}px`; app.appendChild(ring);
   setTimeout(() => ring.remove(), 600);
-  const glyph = {loved:'🔥', seen:'', disliked:'💩', hated:'🤮', later:'', like:'🔖'}[s];
-  const n = {loved:5, seen:0, disliked:3, hated:3, later:0, like:3}[s];
+  const glyph = {loved:'🔥', seen:'', disliked:'💩', okay:'', later:'', like:'🔖'}[s];
+  const n = {loved:5, seen:0, disliked:3, okay:0, later:0, like:3}[s];
   for (let i = 0; i < n; i++){
     const p = document.createElement('i'); p.className = 'fx-p'; p.textContent = glyph;
     const ang = (-90 + (i - (n-1)/2) * 26) * Math.PI/180, d = 34 + Math.random()*22;
@@ -1193,7 +1196,7 @@ function burst(btn, s){
   btn.classList.remove('fx-tap'); void btn.offsetWidth; btn.classList.add('fx-tap');
 }
 /* Wohin die Karte je Bewertung wegfliegt – „Zurück“ holt sie von genau dort wieder */
-const FLY = {seen:'translate(115%,0) rotate(7deg)', notseen:'translate(-115%,0) rotate(-7deg)', loved:'translate(0,-110%) scale(.96)', disliked:'translate(0,110%) scale(.96)', hated:'translate(0,110%) rotate(4deg) scale(.9)', like:'translate(40%,-60%) scale(.6)'};
+const FLY = {seen:'translate(115%,0) rotate(7deg)', notseen:'translate(-115%,0) rotate(-7deg)', loved:'translate(0,-110%) scale(.96)', disliked:'translate(0,110%) scale(.96)', okay:'translate(70%,90%) rotate(5deg) scale(.92)', like:'translate(40%,-60%) scale(.6)'};
 let flying = false;
 function rate(s, viaDrag){
   const it = deckList[0]; if (!it || flying) return;
@@ -1283,7 +1286,7 @@ $('#deck').addEventListener('click', e => { const r = e.target.closest('[data-ra
 /* Reihen-Abfrage */
 /* Ein Fenster für alles: pro Teil ein Tipp auf die Bewertung, unten ein Knopf. */
 let askQ = null;
-const RATE_L = [['hated', 'Richtig schlecht'], ['disliked', 'Schlecht'], ['seen', 'Gut'], ['loved', 'Richtig gut']];
+const RATE_L = RATE4.map(k => [k, LABEL[k]]);
 function franchiseSheet(it, open){
   if (askQ) return;                                    // nie zwei Fragen gleichzeitig
   S.fAsk = S.fAsk || {};
@@ -1393,7 +1396,7 @@ function peopleTaste(){
       if (w > 0) (pc[k] ||= []).push(id);
     }
   };
-  for (const [id, r] of Object.entries(S.r)){ const w = {loved:4, seen:1, disliked:-2, hated:-4}[r.s]; if (w) add(id, w) }
+  for (const [id, r] of Object.entries(S.r)){ const w = {loved:4, seen:1, disliked:-3}[r.s]; if (w) add(id, w) }
   for (const [id, t] of Object.entries(S.likes || {})) if (t > 0 && !S.r[id]) add(id, .8);
   return {pw, pc};
 }
@@ -1478,7 +1481,7 @@ function buildRecs(keepN = 0){
     if (it.f){
       const vs = si.ms.filter(m => m.id !== it.id && isWatched(m.id)).map(m => LOVE[st(m.id)]);
       const sv = vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : 0;       // wie fandest du die Reihe bisher?
-      if (sv < 0) score += sv * 7;                                  // Reihe war 💩/🤮 → nicht weiter empfehlen
+      if (sv < 0) score += sv * 7;                                  // Reihe war 💩 → nicht weiter empfehlen
       else if (si.earlierOpen) score -= 2.5;
       else if (si.prevSeen){ score += 2 + sv * 5; reason = (it.n ? 'Nächster Teil: ' : 'Aus der Welt von ') + frName(it) }
     }
@@ -1700,7 +1703,7 @@ function renderFY(keepPos){
   const w = Object.values(S.r).filter(r => WATCH(r.s)).length;
   if (w < UNLOCK){
     recs = [];
-    box.innerHTML = `<div class="lock"><div class="ring">${w}/${UNLOCK}</div><h3>Erst ein bisschen swipen</h3><p>Markiere mindestens ${UNLOCK} Filme oder Serien als gesehen, dann wissen wir, was dir gefällt.</p><a class="btn" href="#entdecken" style="display:grid;place-items:center;text-decoration:none">Zum Entdecken</a></div>`;
+    box.innerHTML = `<div class="lock"><div class="ring">${w}/${UNLOCK}</div><h3>Erst ein bisschen swipen</h3><p>Markiere mindestens ${UNLOCK} Filme oder Serien als gesehen, dann wissen wir, was dir gefällt.</p><a class="btn" href="#entdecken" style="display:grid;place-items:center;text-decoration:none">Filme bewerten</a></div>`;
     return;
   }
   if (!keepPos || !recs.length){ fyIdx = 0; buildRecs(0) }
@@ -1785,7 +1788,7 @@ function heartPop(card, x, y){
 }
 let fyTap = {t:0, id:''};
 $('#fy').addEventListener('click', e => {
-  const m = e.target.closest('[data-more]'); if (m) return openDetail(item(m.dataset.more), m.closest('.fyc'));
+  const m = e.target.closest('[data-more]'); if (m) return openDetail(item(m.dataset.more), null, true);
   const card = e.target.closest('.fyc'); if (!card) return;
   const it = item(card.dataset.id); if (!it) return;
   const b = e.target.closest('.side button');
@@ -1796,7 +1799,11 @@ $('#fy').addEventListener('click', e => {
     if (e.target.closest('a,button')) return;
     const now = performance.now();
     if (fyTap.id === it.id && now - fyTap.t < 320){ fyTap.t = 0; if (!liked(it.id)) setLike(it, true); fyStates(card); heartPop(card, e.clientX, e.clientY); const lb = card.querySelector('.b-like'); lb.classList.remove('pop'); void lb.offsetWidth; lb.classList.add('pop') }
-    else fyTap = {t:now, id:it.id};
+    else {
+      fyTap = {t:now, id:it.id};
+      // Einmal aufs Poster → Fenster zum Ansehen & Bewerten (kurz warten, es könnte ein Doppeltipp für die Watchlist sein)
+      if (e.target.closest('.pwrap .poster, .pwrap .ph')) setTimeout(() => { if (fyTap.t === now && cur === 'fuerdich' && !fyBusy && !detIt && recs[fyIdx]?.it.id === it.id) openDetail(it, null, true) }, 330);
+    }
     return;
   }
   const act = b.dataset.a;
@@ -1908,11 +1915,12 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') shClose() })
 /* ---------- Suche ---------- */
 let qTok = 0, qTimer;
 $('#q').addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => search(e.target.value), 300) });
+/* Schon bewertet → nur anzeigen (ändern geht im Film-Fenster), sonst schnell bewerten */
 function resRow(it){
   const s = st(it.id);
   return `<div class="res" data-id="${esc(it.id)}">${posterSlot(it,'th')}
     <div class="rt" data-open><b>${esc(it.t)}</b><small>${esc(it.y||'')} · ${typeName(it)}${it.a?.length?' · '+esc(it.a.slice(0,2).join(', ')):''}</small></div>
-    <div class="qb">${RATE4.map(k => `<button class="q-${k} ${s===k?'on':''}" data-s="${k}" aria-label="${LABEL[k]}" title="${LABEL[k]}">${ICON[k]}</button>`).join('')}</div></div>`;
+    ${s && LABEL[s] ? `<span class="rbadge s-${s}" title="${LABEL[s]}">${ICON[s]}</span>` : `<div class="qb">${RATE4.map(k => `<button class="q-${k} ${s===k?'on':''}" data-s="${k}" aria-label="${LABEL[k]}" title="${LABEL[k]}">${ICON[k]}</button>`).join('')}</div>`}</div>`;
 }
 /* ---------- Filter ---------- */
 /* Jedes Genre hat seine Farbe (Tags, Auswahl, Liste) */
@@ -2160,9 +2168,15 @@ async function kwSearch(tok, term, label){
 $('#results').addEventListener('click', e => { const b = e.target.closest('[data-kw]'); if (!b) return; e.stopPropagation(); kwSearch(++qTok, b.dataset.kw) }, true);
 $('#results').addEventListener('click', e => { const b = e.target.closest('[data-fyt]'); if (!b) return; e.stopPropagation(); location.hash = '#fuerdich'; setTimeout(() => fySetGenres([b.dataset.fyt]), 300) }, true);
 const meantHTML = t => `<button class="meant" data-q="${esc(t)}">Meintest du <b>„${esc(t)}“</b>?</button>`;
+/* Genre-Zeile unter dem Suchfeld: seitlich scrollen, antippen = suchen, nochmal antippen = wieder aus */
+$('#gbar').innerHTML = GENRES.map(g => `<button class="fchip gch" data-q="${esc(g)}" style="--gc:${gCol(g)}">${esc(g)}</button>`).join('');
+const gbarMark = q => $$('#gbar button').forEach(b => b.classList.toggle('on', norm(b.dataset.q) === norm(q)));
+$('#gbar').onclick = e => { const b = e.target.closest('[data-q]'); if (!b) return; const q = b.classList.contains('on') ? '' : b.dataset.q;
+  $('#q').value = q; search(q); $('#results').scrollTop = 0; if (q) b.scrollIntoView({inline:'center', block:'nearest', behavior:'smooth'}) };
 $('#results').addEventListener('click', e => { const m = e.target.closest('[data-q]'); if (!m) return; e.stopPropagation(); $('#q').value = m.dataset.q; search(m.dataset.q) }, true);
 async function search(q){
   const tok = ++qTok, box = $('#results'), nq = norm(q);
+  gbarMark(q);
   if (fActive()) return filterSearch(q);
   if (!nq){ renderSearchHome(); return }
   const SG = !genreQuery(nq) && S.key ? SUBG.find(([l, en]) => norm(l) === nq || norm(en) === nq || (nq.length >= 6 && editDist(nq, norm(l), 2) <= 2)) : null;
@@ -2217,15 +2231,15 @@ async function search(q){
   await Promise.all([pa, pb]);
 }
 function renderSearchHome(){
-  const recent = Object.entries(S.r).filter(([,r]) => r.s !== 'notseen' && r.s !== 'dismissed').sort((a,b) => b[1].at - a[1].at).slice(0, 8).map(([id]) => item(id)).filter(Boolean);
-  $('#results').innerHTML = `<div class="sec">Nach Genre stöbern</div><div class="fchips ghome">${GENRES.map(g => `<button class="fchip gch" data-q="${esc(g)}" style="--gc:${gCol(g)}">${esc(g)}</button>`).join('')}</div>` + (recent.length ? `<div class="sec">Zuletzt bewertet</div>${recent.map(resRow).join('')}` : '<p class="muted">Dir fällt ein Film ein? Einfach eintippen und direkt als gesehen oder gefeiert markieren.</p>');
+  const recent = Object.entries(S.r).filter(([,r]) => r.s !== 'notseen' && r.s !== 'dismissed').sort((a,b) => b[1].at - a[1].at).slice(0, 12).map(([id]) => item(id)).filter(Boolean);
+  $('#results').innerHTML = (recent.length ? `<div class="sec">Zuletzt bewertet</div>${recent.map(resRow).join('')}` : '<p class="muted">Dir fällt ein Film ein? Einfach eintippen und direkt als gesehen oder gefeiert markieren.</p>');
   fillPosters($('#results'));
 }
 $('#results').addEventListener('click', e => {
   const row = e.target.closest('.res'); if (!row) return;
   const it = item(row.dataset.id);
   const b = e.target.closest('.qb button');
-  if (!b) return openDetail(it, row.querySelector('img,.ph'));
+  if (!b) return openDetail(it, null, true, WATCH(st(it.id)));       // schwebendes Fenster, bei Bewertetem gleich zum Ändern
   const now = st(it.id) === b.dataset.s ? null : b.dataset.s;
   setStatus(it, now);
   row.querySelectorAll('.qb button').forEach(x => x.classList.toggle('on', x.dataset.s === now));
@@ -2234,20 +2248,21 @@ $('#results').addEventListener('click', e => {
 
 /* ---------- Detail ---------- */
 const SICON = k => ICON[k];
+const castHTML = c => `<div><i data-actor="${esc(c.n)}" ${c.img ? `style="background-image:url('${esc(c.img)}')" class="ph-on"` : `style="background-color:hsl(${hue(c.n)} 35% 28%)"`}>${c.img ? '' : esc(c.n.split(/\s+/).map(w => w[0]).slice(0, 2).join(''))}</i><span>${esc(c.n)}</span>${c.r ? `<small>${esc(c.r)}</small>` : ''}</div>`;
 let detIt = null, detFrom = null;
-async function openDetail(it, from){
+/* pop = schwebendes Fenster (bei „Für dich“) statt ganzer Seite */
+async function openDetail(it, from, pop, editNow){
   if (!it) return;
   detIt = it; detFrom = from && from.isConnected ? from : null;
-  let edit = false, full = false, dd = null, allCast = false;
+  let edit = !!editNow, full = false, dd = null, castShown = 20, castX = 0, castBusy = false;
   const draw = () => {
     const s = st(it.id), d = dd;
     const opts = ['notseen', ...RATE4];
-    const rateRow = `<div class="drate">${opts.map(k => `<button class="r-${k} ${s===k?'on':''}" data-s="${k}">${SICON(k)}<small>${{seen:'Gut',loved:'Richtig gut',disliked:'Schlecht',hated:'Richtig schlecht',notseen:'Nicht gesehen'}[k]}</small></button>`).join('')}</div>`;
+    const rateRow = `<div class="drate">${opts.map(k => `<button class="r-${k} ${s===k?'on':''}" data-s="${k}">${SICON(k)}<small>${LABEL[k]}</small></button>`).join('')}</div>`;
     const status = s && !edit
       ? `<div class="dstat"><span class="spill s-${s}">${SICON(s)}${LABEL[s]}</span><button class="chg" data-edit>Ändern</button></div>`
       : rateRow + (s ? `<button class="lnk dclr" data-s="">Bewertung entfernen</button>` : '');
     const ms = it.f ? members(it).filter(m => m.id !== it.id).sort((x,y) => (x.n||99)-(y.n||99) || (x.y||0)-(y.y||0)).slice(0, 12) : [];
-    const ini = n => n.split(/\s+/).map(w => w[0]).slice(0,2).join('');
     const castL = d?.castFull?.length ? d.castFull : (it.a || []).map(n => ({n}));
     const castN = Math.max(castL.length, d?.castN || 0);
     const facts = [['Jahr', it.y], ['Typ', typeName(it)], it.f ? ['Reihe', frName(it) + (it.n ? ' · Teil ' + it.n : '')] : null, it.o && it.o !== it.t ? ['Original', it.o] : null].filter(x => x && x[1]);
@@ -2262,7 +2277,7 @@ async function openDetail(it, from){
       </div>
       <div class="dmid">
         <p class="dplot ${full?'full':''}" data-plot>${esc(it.p || 'Keine Beschreibung verfügbar.')}</p>
-        ${castL.length ? `<h4>Besetzung${castN > 1 ? ` <small>${castN}</small>` : ''}</h4><div class="dcast ${allCast ? 'all' : ''}">${(allCast ? castL : castL.slice(0, 12)).map(c => `<div><i data-actor="${esc(c.n)}" ${c.img ? `style="background-image:url('${esc(c.img)}')" class="ph-on"` : `style="background-color:hsl(${hue(c.n)} 35% 28%)"`}>${c.img ? '' : esc(ini(c.n))}</i><span>${esc(c.n)}</span>${c.r ? `<small>${esc(c.r)}</small>` : ''}</div>`).join('')}${!allCast && castN > 12 ? `<button class="call" data-allcast><i>+${castN - 12}</i><span>Alle</span></button>` : ''}</div>` : ''}
+        ${castL.length ? `<h4>Besetzung${castN > 1 ? ` <small>${castN}</small>` : ''}</h4><div class="castw"><div class="dcast">${castL.slice(0, castShown).map(castHTML).join('')}</div><button class="cnext" data-castnext aria-label="Weitere Schauspieler"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></div>` : ''}
         ${ms.length ? `<h4>Aus der Reihe</h4><div class="drow">${ms.map(m => `<button class="dri" data-open="${esc(m.id)}">${posterSlot(m,'th')}<span>${esc(m.t)}</span>${st(m.id) ? `<em class="gs s-${st(m.id)}">${SICON(st(m.id))}</em>` : ''}</button>`).join('')}</div>` : ''}
         <h4>Infos</h4>
         <div class="dfacts">${facts.map(([k,v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('')}</div>
@@ -2275,22 +2290,31 @@ async function openDetail(it, from){
     poster(it).then(u => { const bg = box.querySelector('[data-bg]'); if (u && bg) bg.style.backgroundImage = `url("${u}")` });
     const pl = box.querySelector('[data-plot]');
     if (pl && !full && pl.scrollHeight <= pl.clientHeight + 2) pl.classList.add('short');
+    const cb = box.querySelector('.dcast');
+    if (cb){ cb.scrollLeft = castX; cb.onscroll = () => { castX = cb.scrollLeft; castSync(cb) }; castSync(cb) }
+  };
+  /* Besetzung: hinten wachsen immer mehr Leute nach; der Pfeil verschwindet erst ganz am Ende */
+  const castSync = cb => {
+    const list = dd?.castFull || [], near = cb.scrollLeft + cb.clientWidth > cb.scrollWidth - 400;
+    const add = () => { const l = dd?.castFull || []; if (castShown >= l.length || !cb.isConnected) return; cb.insertAdjacentHTML('beforeend', l.slice(castShown, castShown + 20).map(castHTML).join('')); castShown += 20; fillActors(cb) };
+    if (near && castShown < list.length) add();
+    else if (near && dd && list.length < (dd.castN || 0) && !castBusy){
+      castBusy = true;
+      jwInfo(it, true).then(j => { if (j?.cast?.length > list.length){ castShown = Math.min(castShown, list.length); dd.castFull = j.cast; add() } if (j) dd.castN = dd.castFull.length }).catch(() => { dd.castN = list.length }).finally(() => { castBusy = false; if (cb.isConnected) castSync(cb) });
+    }
+    const end = cb.scrollLeft + cb.clientWidth >= cb.scrollWidth - 6 && castShown >= (dd?.castFull?.length || 0) && !castBusy;
+    cb.nextElementSibling.classList.toggle('off', end);
   };
   box.onclick = e => {
     if (e.target.closest('[data-close]')) return closeDetail();
     if (e.target.closest('[data-edit]')){ edit = true; return paint() }
-    if (e.target.closest('[data-allcast]')){
-      allCast = true;
-      if ((dd?.castFull?.length || 0) < (dd?.castN || 0)) jwInfo(it, true).then(j => { if (j && dd){ dd.castFull = j.cast; dd.castN = j.castN } if (detIt === it) paint() }).catch(() => paint());
-      else paint();
-      return;
-    }
+    if (e.target.closest('[data-castnext]')){ const c = box.querySelector('.dcast'); return c.scrollBy({left:c.clientWidth * .8, behavior:'smooth'}) }
     if (e.target.closest('a[href]')) return;
-    const o = e.target.closest('[data-open]'); if (o) return openDetail(item(o.dataset.open));
+    const o = e.target.closest('[data-open]'); if (o) return openDetail(item(o.dataset.open), null, pop);
     if (e.target.closest('[data-plot]')){ full = !full; e.target.closest('[data-plot]').classList.toggle('full', full); return }
     const b = e.target.closest('[data-s]'); if (!b) return;
     const now = b.dataset.s || null;
-    const next = st(it.id) === now ? null : now;
+    const next = now;                                  // gleiche Bewertung nochmal = bleibt; löschen nur über „Bewertung entfernen“
     setStatus(it, next);
     cleanDeck(); if (cur === 'entdecken') fillDeck();
     closeDetail();
@@ -2303,7 +2327,8 @@ async function openDetail(it, from){
   const det = $('#det'), dbox = $('#det .dbox');
   dbox.scrollTop = 0;
   det.hidden = false; det.classList.remove('closing');
-  const clip = clipOf(detFrom);
+  det.classList.toggle('pop', !!pop);
+  const clip = pop ? null : clipOf(detFrom);
   det.classList.toggle('grow', !!clip);
   if (clip){
     dbox.style.transition = 'none'; dbox.style.clipPath = clip; void dbox.offsetWidth;
@@ -2373,7 +2398,7 @@ function closeDetail(){
   const d = $('#det'), dbox = $('#det .dbox');
   d.classList.add('closing');
   d.classList.remove('on');
-  setTimeout(() => { if (!detIt){ d.hidden = true; d.classList.remove('grow','closing'); dbox.style.clipPath = ''; dbox.style.transform = '' } }, 360);
+  setTimeout(() => { if (!detIt){ d.hidden = true; d.classList.remove('grow','closing','pop'); dbox.style.clipPath = ''; dbox.style.transform = '' } }, 360);
 }
 $('#det').addEventListener('click', e => { if (e.target.id === 'det') closeDetail() });
 /* Nach unten ziehen zum Schließen (wie iOS) */
@@ -2425,25 +2450,27 @@ function renderProfile(){
   renderList();
   $('#tmdbkey').value = S.key ? '••••••••' + S.key.slice(-4) : '';
 }
-const TABL = {all:'Alle', loved:'Richtig gut', seen:'Gut', disliked:'Schlecht', hated:'Richtig schlecht'};
+const TABL = {all:'Alle', loved:'Richtig gut', seen:'Gut', okay:'Okay', disliked:'Schlecht'};
 /* Die Liste = alles, was man geschaut hat. Im Panel lässt sie sich nach Gefeiert / Nicht gefeiert filtern. */
 const tabCount = k => Object.values(S.r).filter(r => k === 'all' ? WATCH(r.s) : r.s === k).length;
 const listIds = (tab, q) => Object.entries(S.r).filter(([,r]) => tab === 'later' ? r.s === 'later' : tab === 'all' ? WATCH(r.s) : r.s === tab).sort((a,b) => b[1].at - a[1].at).map(([id]) => item(id)).filter(Boolean)
   .filter(it => !q || norm(it.t).includes(q) || norm(it.o).includes(q) || (it.f && norm(frName(it)).includes(q)));
-const tileHTML = (it, badge) => { const s = st(it.id); return `<div class="gi" data-id="${esc(it.id)}">${posterSlot(it,'gimg')}${badge && (s === 'loved' || s === 'disliked' || s === 'hated') ? `<i class="gs s-${s}">${SICON(s)}</i>` : ''}</div>` };
+const tileHTML = (it, badge) => { const s = st(it.id); return `<div class="gi" data-id="${esc(it.id)}">${posterSlot(it,'gimg')}${badge && (s === 'loved' || s === 'disliked' || s === 'okay') ? `<i class="gs s-${s}">${SICON(s)}</i>` : ''}</div>` };
+const PLUS_TILE = `<button class="gi gplus" data-rate-more aria-label="Filme bewerten"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`;
+const goRate = () => { closePanel(); location.hash = '#entdecken' };
 function renderList(){
   const ids = profTab === 'likes' ? likedIds() : listIds(profTab === 'loved' ? 'loved' : 'all', '');
   $$('#ptabs button').forEach(b => b.classList.toggle('on', b.dataset.t === profTab));
   $('#ptabs').dataset.i = PTABS.indexOf(profTab);
   const L = $('#list'); if (L.clientWidth) L.style.minHeight = Math.round((L.clientWidth - 16) / 3 * 1.5 * 2 + 8) + 'px';
-  $('#list').innerHTML = ids.length ? ids.slice(0, 6).map(it => tileHTML(it)).join('') : `<div class="pempty">${POPCORN}<b>Noch nichts hier.</b><small>${profTab === 'likes' ? 'Tipp bei „Für dich“ auf 🔖' : profTab === 'loved' ? 'Filme, die dich umgehauen haben, bekommen 🔥' : 'Swipe ein paar Filme'}</small></div>`;
+  $('#list').innerHTML = profTab === 'list' ? PLUS_TILE + ids.slice(0, 5).map(it => tileHTML(it)).join('') : ids.length ? ids.slice(0, 6).map(it => tileHTML(it)).join('') : `<div class="pempty">${POPCORN}<b>Noch nichts hier.</b><small>${profTab === 'likes' ? 'Tipp bei „Für dich“ auf 🔖' : 'Filme, die dich umgehauen haben, bekommen 🔥'}</small></div>`;
   $('#lmore').hidden = !ids.length;
   fillPosters($('#list'));
   if (!$('#lpanel').hidden) renderPanel();
 }
 function renderPanel(){
   const q = norm($('#lq').value);
-  const fe = {loved:'🔥', seen:'👍', disliked:'💩', hated:'🤮'};
+  const fe = {loved:'🔥', seen:'👍', okay:'😐', disliked:'💩'};
   const gN = listG.size, gLab = gN === 1 ? [...listG][0] : gN ? gN + ' Genres' : 'Genre';
   $('#ltabs2').className = 'lfilt' + (fOpen ? ' open' : '') + (listTab !== 'all' || gN ? ' fon' : '');
   $('#ltabs2').innerHTML = `<button class="fbtn2" data-f="toggle"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Filter</span>${listTab !== 'all' ? `<em>${fe[listTab]}</em>` : ''}${gN ? `<em class="gem">${esc(gLab)}</em>` : ''}</button>`
@@ -2455,7 +2482,8 @@ function renderPanel(){
   $('#lgen').classList.toggle('on', gOpen);
   $('#lgen').innerHTML = gOpen ? `<div class="lgh"><b>Genres</b>${gN ? '<button data-g="*">Zurücksetzen</button>' : ''}</div><div class="lgc">${gl.map(g => `<button class="${listG.has(g) ? 'on' : ''}" data-g="${esc(g)}" style="--gc:${gCol(g)}">${esc(g)}<small>${gn[g] || 0}</small></button>`).join('')}</div>` : '';
   const ids = gN ? all.filter(it => (it.g||[]).some(g => listG.has(g))) : all;
-  $('#lgrid').innerHTML = `<div class="grid">${ids.length ? ids.map(it => tileHTML(it, listTab === 'all')).join('') : `<p class="hint" style="grid-column:1/-1">${q ? 'Nichts gefunden.' : 'Noch nichts hier.'}</p>`}</div>`;
+  const plus = !panelMode && listTab === 'all' && !q && !gN ? PLUS_TILE : '';
+  $('#lgrid').innerHTML = `<div class="grid">${ids.length || plus ? plus + ids.map(it => tileHTML(it, listTab === 'all')).join('') : `<p class="hint" style="grid-column:1/-1">${q ? 'Nichts gefunden.' : 'Noch nichts hier.'}</p>`}</div>`;
   fillPosters($('#lgrid'));
 }
 let panelMode = '', fOpen = false, gOpen = false; const listG = new Set();
@@ -2502,14 +2530,14 @@ $('#lgen').onclick = e => { const b = e.target.closest('button[data-g]'); if (!b
   renderPanel(); $('#lgrid').scrollTop = 0 };
 $('#lq').addEventListener('input', e => { $('#lqw').classList.toggle('has', !!e.target.value); renderPanel() });
 $('#lqx').onclick = () => { $('#lq').value = ''; $('#lqw').classList.remove('has'); renderPanel(); $('#lq').focus() };
-$('#lgrid').onclick = e => { const g = e.target.closest('.gi'); if (g) openDetail(item(g.dataset.id), g) };
+$('#lgrid').onclick = e => { if (e.target.closest('[data-rate-more]')) return goRate(); const g = e.target.closest('.gi'); if (g) openDetail(item(g.dataset.id), g) };
 /* Einstellungen über das Zahnrad */
 function restoreSet(){ const n = $('#setsrc'); if (n && n.parentNode !== $('.pbody')){ n.hidden = true; $('.pbody').appendChild(n) } }
 $('#setbtn').onclick = () => {
   openSheet('<h3>Einstellungen</h3>');
   const n = $('#setsrc'); n.hidden = false; $('#sheetc').appendChild(n);
 };
-$('#list').onclick = e => { const g = e.target.closest('.gi'); if (g) openDetail(item(g.dataset.id), g) };
+$('#list').onclick = e => { if (e.target.closest('[data-rate-more]')) return goRate(); const g = e.target.closest('.gi'); if (g) openDetail(item(g.dataset.id), g) };
 /* ---------- Schwebendes Auswahl-Fenster (Glas, federt rein) ---------- */
 document.querySelector('#app').insertAdjacentHTML('beforeend', `<div id="flt" class="flt" hidden><div class="fbox" role="dialog" aria-modal="true">
   <div class="fhead"><h3 id="fltt"></h3><div class="fhb"><button class="fok" id="fltok" hidden aria-label="Fertig"><svg viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19.5 7"/></svg></button><button class="dx" id="fltx" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div>
@@ -2727,7 +2755,52 @@ $('#reset').onclick = () => {
 let tt;
 setTimeout(() => { const n = sessionStorage.getItem('fs_restored'); if (n){ sessionStorage.removeItem('fs_restored'); toast(`Deine ${n} Bewertungen wurden aus der Sicherung zurückgeholt`) } }, 600);
 function toast(m){ const t = $('#toast'); t.textContent = m.replace(/&amp;/g,'&'); t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2400) }
+/* „entdecken“ (Filme bewerten) ist eine Unterseite vom Profil, erreichbar über die Plus-Kachel in der Liste */
+const navOf = v => v === 'entdecken' ? 'profil' : v;
+if (location.hash === '#entdecken') window.history.replaceState(null, '', '#fuerdich');      // App startet immer bei „Für dich“ (auch alte Startbildschirm-Symbole)
 const VIEWS = ['entdecken','fuerdich','suche','profil'];
+/* „Filme bewerten“ verlassen: vom linken Rand (oder neben der Karte) nach rechts wischen, Pfeil oben links oder Esc */
+let rateFrom = 'profil';
+function exitRate(dx = 0){
+  if (cur !== 'entdecken' || exitRate.on) return;
+  exitRate.on = true;
+  const v = $('#v-entdecken'); $('#v-' + rateFrom).classList.add('under');
+  const done = () => { if (!exitRate.on) return; exitRate.on = false; location.replace('#' + rateFrom) };
+  v.animate([{transform:`translateX(${dx}px)`}, {transform:'translateX(100%)'}], {duration:240, easing:'cubic-bezier(.3,.7,.3,1)', fill:'forwards'});
+  setTimeout(done, 230);
+}
+$('.rback').onclick = e => { e.preventDefault(); exitRate() };
+{
+  const v = $('#v-entdecken'); let d = null, noClick = false;
+  v.addEventListener('pointerdown', e => {
+    if (e.button > 0 || exitRate.on || askOpen()) return;
+    const edge = e.clientX - v.getBoundingClientRect().left <= 30;
+    if (!edge && e.target.closest('.cardx')) return;                       // auf der Karte selbst = bewerten
+    if (edge && e.target.closest('.cardx')) e.stopPropagation();
+    d = {id:e.pointerId, x0:e.clientX, y0:e.clientY, t0:e.timeStamp, on:false, dx:0};
+  }, true);
+  v.addEventListener('pointermove', e => {
+    if (!d || d.id !== e.pointerId) return;
+    const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+    if (!d.on){
+      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)){ d = null; return }
+      if (dx < 10) return;
+      d.on = true; $('#v-' + rateFrom).classList.add('under'); try{ v.setPointerCapture(d.id) }catch{}
+    }
+    d.dx = Math.max(0, dx); v.style.transform = `translateX(${d.dx}px)`;
+  });
+  const end = e => {
+    if (!d || d.id !== e.pointerId) return;
+    const g = d; d = null; if (!g.on) return;
+    noClick = true; setTimeout(() => noClick = false, 80);
+    if (e.type === 'pointerup' && (g.dx > v.clientWidth * .28 || (g.dx > 48 && g.dx / Math.max(1, e.timeStamp - g.t0) > .5))) return exitRate(g.dx);
+    v.style.transform = '';
+    v.animate([{transform:`translateX(${g.dx}px)`}, {transform:'none'}], {duration:240, easing:'cubic-bezier(.2,.85,.25,1)'}).onfinish = () => { if (cur === 'entdecken') $('#v-' + rateFrom).classList.remove('under') };
+  };
+  v.addEventListener('pointerup', end); v.addEventListener('pointercancel', end); v.addEventListener('selectstart', e => { if (d) e.preventDefault() });
+  v.addEventListener('click', e => { if (noClick){ e.stopPropagation(); e.preventDefault() } }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && cur === 'entdecken' && !askOpen() && !detIt && !$('#sheet').classList.contains('on')) exitRate() });
+}
 function refreshView(){
   if (cur === 'entdecken') renderDeck();
   if (cur === 'fuerdich') renderFY(true);
@@ -2735,17 +2808,26 @@ function refreshView(){
   if (cur === 'suche') search($('#q').value);
 }
 function route(){
-  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'entdecken';
+  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'fuerdich';
   EDIT.forEach(b => setEdit(b, false));
   closeSheet();
   const prev = cur; cur = v;
+  const re = $('#v-entdecken'); re.getAnimations().forEach(a => a.cancel()); re.style.transform = '';
+  $$('.view.under').forEach(x => x.classList.remove('under'));
+  $('#app').classList.toggle('rating', v === 'entdecken');
+  if (v === 'entdecken' && prev && prev !== v){
+    rateFrom = prev === 'fuerdich' ? 'fuerdich' : 'profil';
+    $('.rback span').textContent = rateFrom === 'fuerdich' ? 'Für dich' : 'Profil';
+    const u = $('#v-' + rateFrom); u.classList.add('under');
+    re.animate([{transform:'translateX(100%)'}, {transform:'none'}], {duration:340, easing:'cubic-bezier(.2,.85,.25,1)'}).onfinish = () => u.classList.remove('under');
+  }
   $$('.view').forEach(x => x.classList.toggle('on', x.id === 'v-'+v));
-  $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
+  $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === navOf(v)));
   placePill();
   if (v === 'entdecken'){ cleanDeck(); fillDeck() }
   if (v === 'fuerdich'){ renderFY(true); tmdbRecs(); fyEnrichSoon() }   // wie TikTok: man landet wieder beim selben Film
   if (v === 'suche') search($('#q').value);
-  if (v === 'profil'){ if (prev !== v) $('#v-profil .scrollv').scrollTop = 0; renderProfile() }
+  if (v === 'profil'){ if (prev !== v && prev !== 'entdecken') $('#v-profil .scrollv').scrollTop = 0; renderProfile() }
 }
 /* Neu laden: Inhalt schrumpft weg, Lade-Kreis, neue Titel wachsen rein – erst wenn deren Cover geladen sind */
 /* Popcorn wie beim Emoji: bauschige weiße Wölkchen, goldene Schale, Glanzpunkte.
@@ -2773,7 +2855,7 @@ function popG(v){
     <g transform="rotate(${kr} ${kx} ${ky})"><ellipse cx="${kx}" cy="${ky}" rx="${krx+.7}" ry="${kry+.6}" fill="#fbe9b0" stroke="#d9ae55" stroke-width=".45"/><ellipse cx="${kx}" cy="${ky+.2}" rx="${krx*1.12}" ry="${kry*1.12}" fill="url(#pkK)"/><path d="M${kx-krx*.9} ${ky-kry*.2} q${krx*.9} ${-kry*1.1} ${krx*1.8} 0" fill="none" stroke="#fff3c4" stroke-width=".7" stroke-linecap="round" opacity=".9"/></g>`;
 }
 const popSVG = (v, cls='') => `<svg class="${cls}" viewBox="-12 -11 24 23">${popG(v)}</svg>`;
-document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute;top:0;left:0" aria-hidden="true"><defs>
   <radialGradient id="pkP" cx=".36" cy=".3" r=".85"><stop offset="0" stop-color="#fffbea"/><stop offset=".45" stop-color="#fcefbc"/><stop offset=".8" stop-color="#f4dc8e"/><stop offset="1" stop-color="#e2bd66"/></radialGradient>
   <radialGradient id="pkK" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#ffc53a"/><stop offset=".6" stop-color="#f0a524"/><stop offset="1" stop-color="#c97d12"/></radialGradient>
 </defs></svg>`);
@@ -2836,42 +2918,6 @@ function ticketTear(a){
     {transform:'scale(1) translateY(0)', opacity:1}
   ], {duration:420, easing:'cubic-bezier(.2,.8,.3,1.2)'}) }, 320);
 }
-/* Popcorn-Explosion aus dem Entdecken-Knopf */
-function popBurst(a){
-  const ic = a.querySelector('svg') || a, r = ic.getBoundingClientRect();
-  const cx = r.left + r.width / 2, cy = r.top + r.height * .35;
-  ic.animate([{transform:'scale(1)'}, {transform:'scale(1.14) rotate(-4deg)', offset:.3}, {transform:'scale(.96)', offset:.6}, {transform:'scale(1)'}], {duration:420, easing:'ease-out'});
-  // echte Physik: schneller Start nach oben, Schwerkraft zieht sie beschleunigt nach unten aus dem Bild
-  const n = 7, G = 2600, parts = [];
-  for (let i = 0; i < n; i++){
-    const el = document.createElement('div');
-    el.className = 'popk'; el.innerHTML = popSVG(i);
-    const sz = 11 + Math.random() * 6; el.style.width = el.style.height = sz + 'px';
-    el.style.left = (cx - sz / 2) + 'px'; el.style.top = (cy - sz / 2) + 'px';
-    document.body.appendChild(el);
-    const spread = (i - (n - 1) / 2) / ((n - 1) / 2);            // -1 … 1
-    parts.push({el, x:0, y:0, vx: spread * 150 + (Math.random() * 60 - 30), vy: -(430 + Math.random() * 260),
-      r: Math.random() * 360, vr: (Math.random() * 2 - 1) * 720, delay: i * 14, s: .35});
-  }
-  const t0 = performance.now(); let last = t0;
-  const step = now => {
-    const dt = Math.min(.033, (now - last) / 1000); last = now;
-    let alive = 0;
-    for (const p of parts){
-      if (!p.el.isConnected) continue;
-      if (now - t0 < p.delay){ alive++; continue }
-      p.vy += G * dt; p.vx *= .995;
-      p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt;
-      p.s = Math.min(1, p.s + dt * 9);                             // „ploppt“ beim Rausfliegen auf
-      const fade = p.y > 40 ? Math.max(0, 1 - (p.y - 40) / 60) : 1;
-      p.el.style.transform = `translate(${p.x}px,${p.y}px) rotate(${p.r}deg) scale(${p.s})`;
-      p.el.style.opacity = fade;
-      if (fade <= 0 || now - t0 > 2000) p.el.remove(); else alive++;
-    }
-    if (alive) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
-}
 function reloadView(v, build){
   if (v.classList.contains('out')) return;
   const spin = v.querySelector('.rspin');
@@ -2922,7 +2968,7 @@ function pillFrame(now){
 }
 const pillKick = () => { if (!navRaf){ navLast = performance.now(); navRaf = requestAnimationFrame(pillFrame) } };
 function placePill(){
-  const a = navTabs().find(x => x.dataset.v === cur); if (!a || !a.offsetWidth) return;
+  const a = navTabs().find(x => x.dataset.v === navOf(cur)); if (!a || !a.offsetWidth) return;
   const b = pillBox(a); P.tx = b.x; P.tw = b.w; P.ts = 1;
   if (!P.init){ P.init = true; P.x = b.x; P.w = b.w; pill.classList.add('ready') }
   pillKick();
@@ -2969,20 +3015,9 @@ nav.addEventListener('click', e => { if (navNoClick){ e.preventDefault(); e.stop
 /* Aktiven Tab nochmal antippen = neu laden (wie bei TikTok/Instagram) */
 $('#nav').addEventListener('click', e => {
   const a = e.target.closest('a[data-v]');
-  if (a?.dataset.v === 'entdecken' && a.dataset.v === cur) popBurst(a);   // nur beim nochmal Antippen
   if (a?.dataset.v === 'fuerdich' && a.dataset.v === cur) ticketTear(a);
   if (!a || a.dataset.v !== cur) return;
   e.preventDefault();
-  if (cur === 'entdecken'){
-    reloadView($('#v-entdecken'), () => {
-      deckList.forEach(x => skipped.add(x.id));
-      const pool = nextCandidates(14);
-      deckList = [];
-      while (deckList.length < 3 && pool.length) deckList.push(pool.splice(Math.floor(Math.random() * Math.min(pool.length, 6)), 1)[0]);
-      renderDeck(true);
-      return deckList.slice(0, 2);
-    });
-  }
   if (cur === 'fuerdich') reloadView($('#v-fuerdich'), () => { recs.slice(0, fyIdx + 2).forEach(r => fySeen.add(r.it.id)); renderFY(); tmdbRecs(); return recs.slice(0, 2).map(r => r.it) });
   if (cur === 'suche'){ $('#results').scrollTo({top:0, behavior:'smooth'}); $('#q').focus() }
   if (cur === 'profil') $('#v-profil .scrollv').scrollTo({top:0, behavior:'smooth'});
@@ -3154,6 +3189,7 @@ function showIntro(){
   $('#istart').onclick = () => {
     S.intro = true; S.profile.name = $('#iname').value.trim() || S.profile.name; touchP('name'); save();
     $('#intro').hidden = true; updateCount(); renderProfile();
+    if (Object.values(S.r).filter(r => WATCH(r.s)).length < UNLOCK) location.hash = '#entdecken';      // neu hier → erst ein paar Filme bewerten
     if (needAuth()) showAuth();
   };
 }
@@ -3171,7 +3207,7 @@ startReady.then(() => {
 /* Als App installierbar (Startbildschirm), offline-fähig */
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 loadPool();
-Promise.race([tmReady, new Promise(r => setTimeout(r, 350))]).then(route);
+Promise.race([Promise.all([tmReady, pplLoaded]), new Promise(r => setTimeout(r, 350))]).then(route);
 loadTrending(); loadFresh(); loadHype();
 setTimeout(() => loadPeople().catch(() => {}), 2500);
 /* Liste, Likes & Lieblingsfilme im Hintergrund vorladen → beim Öffnen des Profils sind die Cover sofort da */
