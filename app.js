@@ -161,7 +161,7 @@ function mergeState(c){
   if (c.fAsk) S.fAsk = Object.assign({}, c.fAsk, S.fAsk);
   if (c.likes){ S.likes ||= {}; for (const [id, t] of Object.entries(c.likes)) if (Math.abs(t) > Math.abs(S.likes[id] || 0)) S.likes[id] = t }
   if (typeof migrateLater === 'function') migrateLater();
-  for (const [id, x] of Object.entries(c.items || {})) if (!S.items[id]){ S.items[id] = x }
+  for (const [id, x] of Object.entries(c.items || {})) if (!S.items[id]){ S.items[id] = dropFakeSeries(x) }
   // Profil: pro Feld gewinnt die neuere Änderung. Früher wurde ein geleertes Feld (z. B. Lieblingsfilme)
   // immer wieder aus der Cloud aufgefüllt – deshalb kam ein entfernter Film ständig zurück.
   if (c.profile){
@@ -175,6 +175,7 @@ function mergeState(c){
   }
   if (c.intro) S.intro = true;
   migLoved(S);
+  n += mergeTwins();
   return n;
 }
 async function syncFromCloud(){
@@ -186,7 +187,7 @@ async function syncFromCloud(){
     const n = mergeState(c.state);
     S.syncAt = c.updated_at; store.set('fs_state', S); idbSave(); pushBackup();
     await cloudPushNow(true);
-    if (n){ resetFr(); dirty = true; deckList = deckList.filter(x => !st(x.id)); route() }   // neue Bewertungen von anderen Geräten sofort übernehmen
+    if (n){ resetFr(); dirty = true; cleanDeck(); route() }   // neue Bewertungen von anderen Geräten sofort übernehmen
   }catch(e){ /* offline – später nochmal */ }
 }
 const PC = store.get('fs_posters', {});      // Cover-Cache
@@ -227,6 +228,44 @@ function members(it){
     frIdx.forEach(l => l.sort((a,b) => (a.n||99)-(b.n||99) || a.y-b.y));
   }
   return frIdx.get(it.f) || [];
+}
+/* Wikidata nennt auch Bestenlisten, Studio-Listen, Film-Universen und lose Themen-Trilogien „Reihe“.
+   Das sind keine Teile 1, 2, 3 → Reihe weglassen (die echte Reihe kommt dann bei Bedarf von TMDB). */
+const NOSERIES = /^liste\b|^list of|^(spiel)?filme (der|von)\b|greatest|\b100\b|\bbest(en)?\b|universum?\b|universe\b|-drama$|^(rache|liebes|amerika|leid, tod, schuld|mexiko)-trilogie|roter vorhang|apocalypse trilogy|^frontline$/i;
+const NOSERIES_ID = new Set(['wd:Q26705935', 'wd:Q65071834', 'wd:Q51964873', 'wd:Q104643359']);   // Listen ohne brauchbaren Namen
+const fakeSeries = x => !!x.f && x.f.startsWith('wd:') && (NOSERIES_ID.has(x.f) || NOSERIES.test(x.fname || '') || x.n > 40);
+function dropFakeSeries(x){ if (fakeSeries(x)){ delete x.f; delete x.fname; delete x.n } return x }
+/* Ist das derselbe Film, nur aus einer anderen Quelle (Katalog, Wikidata, TMDB)? Vorsichtig: gleiche Quelle oder andere TMDB-Nummer = anderer Film */
+const srcOf = it => CAT.has(it.id) ? 'cat' : it.id.split(':')[0];
+const tmdbNo = it => it.tmdb || TM['id:' + it.id] || null;
+function sameFilm(a, b){
+  if (a.id === b.id || a.k !== b.k || srcOf(a) === srcOf(b)) return false;
+  const ta = tmdbNo(a), tb = tmdbNo(b);
+  if (ta && tb) return ta === tb;
+  if (!a.y || !b.y || Math.abs(a.y - b.y) > 1) return false;
+  const nb = [b.t, b.o].filter(Boolean).map(norm).filter(Boolean);
+  return [a.t, a.o].filter(Boolean).some(t => nb.includes(norm(t)));
+}
+/* Doppelt gespeicherte Filme zusammenlegen: ein Eintrag bleibt, die neueste Bewertung zählt (gesehen schlägt „nicht gesehen“) */
+function mergeTwins(){
+  const L = S.likes ||= {}, del = S.del ||= {};
+  const all = [...new Set([...Object.keys(S.r), ...Object.keys(L).filter(id => L[id] > 0)])].map(item).filter(Boolean)
+    .sort((a, b) => CAT.has(b.id) - CAT.has(a.id) || !!S.r[b.id] - !!S.r[a.id]);
+  const byT = new Map(); let n = 0;
+  for (const it of all){
+    const ks = [...new Set([it.t, it.o].filter(Boolean).map(norm))];
+    const keep = ks.flatMap(k => byT.get(k) || []).find(x => sameFilm(x, it));
+    if (!keep){ ks.forEach(k => byT.set(k, [...(byT.get(k) || []), it])); continue }
+    const a = S.r[keep.id], b = S.r[it.id], now = Date.now();
+    if (b && (!a || WATCH(b.s) > WATCH(a.s) || (WATCH(b.s) === WATCH(a.s) && (b.at || 0) > (a.at || 0))))
+      S.r[keep.id] = {...b, at: Math.max(b.at || 0, (a?.at || 0) + 1, (del[keep.id] || 0) + 1)};
+    if (b){ delete S.r[it.id]; del[it.id] = now }
+    if (L[it.id] > 0){ if (!(L[keep.id] > 0)) L[keep.id] = L[it.id]; L[it.id] = -now }
+    if (isWatched(keep.id) && L[keep.id] > 0) L[keep.id] = -now;
+    for (const f of ['favs', 'favS']) if (S.profile[f]?.includes(it.id)){ S.profile[f] = [...new Set(S.profile[f].map(x => x === it.id ? keep.id : x))]; touchP(f) }
+    n++;
+  }
+  return n;
 }
 const frName = it => it.fname || FRANCHISES[it.f] || '';
 
@@ -416,7 +455,7 @@ function fromTmdb(x, kind){
   if (kind !== 'movie' && kind !== 'tv') return null;
   const g = [...new Set((x.genre_ids || (x.genres||[]).map(z=>z.id)).flatMap(id => TMDB_GENRES[id]||[]))];
   return {id:`tmdb:${kind}:${x.id}`, tmdb:x.id, k:kind, t:x.title||x.name, o:x.original_title||x.original_name, y:+(x.release_date||x.first_air_date||'').slice(0,4)||null,
-    g, a:[], p:x.overview||'', poster:x.poster_path ? 'https://image.tmdb.org/t/p/w500'+x.poster_path : null, pop:x.popularity||0, votes:x.vote_count||0};
+    g, a:[], p:x.overview||'', poster:x.poster_path ? 'https://image.tmdb.org/t/p/w500'+x.poster_path : null, pop:x.popularity||0, votes:x.vote_count||0, va:x.vote_average||0};
 }
 const catKeys = new Set(CATALOG.map(c => norm(c.o)+'|'+c.y));
 const dupOfCatalog = x => [x.y, x.y-1, x.y+1].some(y => catKeys.has(norm(x.o)+'|'+y)) || CATALOG.some(c => norm(c.t) === norm(x.t) && Math.abs(c.y-(x.y||0)) <= 1);
@@ -621,12 +660,35 @@ async function tmdbCollection(it){
   const d = await details(it); if (!d?.coll) return [];
   const j = await tmdb('/collection/' + d.coll.id);
   const parts = (j.parts||[]).filter(p => p.release_date).sort((a,b) => a.release_date.localeCompare(b.release_date));
-  const f = 'tmdbc:' + d.coll.id, fname = d.coll.name.replace(/\s*[-–]?\s*(Filmreihe|Collection|Reihe)$/i,'');
-  return parts.map((p,i) => {
-    const x = fromTmdb(p, 'movie'); x.f = f; x.n = i+1; x.fname = fname;
-    const ex = item(x.id); if (ex) Object.assign(ex, {f, n:i+1, fname}); else POOL.set(x.id, x);
-    return item(x.id);
-  });
+  // Teile, die es schon unter anderer Kennung gibt (Katalog, eigene Liste), wiederverwenden – sonst gelten bewertete Filme als „offen“
+  const list = parts.map((p, i) => { const x = fromTmdb(p, 'movie'); return {it: x.id === it.id ? it : knownTwin(x) || x, n:i+1} });
+  const cat = list.filter(p => CAT.has(p.it.id) && p.it.f);
+  // gleiche Reihe wie im Katalog (gleiche Nummern) → dort einsortieren, sonst eigene Reihe
+  const join = cat.length && cat.every(p => p.it.f === cat[0].it.f && p.it.n === p.n) ? cat[0].it : null;
+  const f = join ? join.f : 'tmdbc:' + d.coll.id, fname = join ? frName(join) : d.coll.name.replace(/\s*[-–]?\s*(Filmreihe|Collection|Reihe)$/i,'');
+  for (const p of list){
+    if (CAT.has(p.it.id)) continue;
+    if (!p.it.f || join) Object.assign(p.it, {f, n:p.n, fname});
+    if (!item(p.it.id)) POOL.set(p.it.id, p.it);
+  }
+  resetFr();
+  return list.map(p => p.it);
+}
+/* Derselbe Film aus einer anderen Quelle? Bewertete zuerst, dann Katalog, dann Rest */
+function knownTwin(x){
+  const l = twinIdx(x).filter(y => y.id === x.id || sameFilm(x, y));
+  return l.find(y => st(y.id)) || l.find(y => CAT.has(y.id)) || l.find(y => liked(y.id)) || l[0] || item(x.id);
+}
+/* Titel-Verzeichnis über alle Quellen (wird neu gebaut, wenn Titel dazukommen) */
+let twM = null, twN = '';
+function twinIdx(x){
+  const sig = POOL.size + '|' + Object.keys(S.items).length;
+  if (!twM || twN !== sig){
+    twM = new Map(); twN = sig;
+    for (const it of new Set([...CATALOG, ...Object.keys(S.items).map(item), ...POOL.values()])) if (it)
+      for (const k of new Set([it.t, it.o].filter(Boolean).map(norm))){ const l = twM.get(k); if (l) l.push(it); else twM.set(k, [it]) }
+  }
+  return [...new Set([x.t, x.o].filter(Boolean).map(norm).flatMap(k => twM.get(k) || []))];
 }
 async function loadTrending(){
   if (!S.key) return;
@@ -652,7 +714,7 @@ const isCatDup = x => (x.w && catWiki.has(norm(x.w))) || dupOfCatalog(x);
 function fromWd(r){
   const x = {id:r.id, k:r.k, t:r.t, o:r.o||r.t, y:r.y, g:mapGenres(r.ge), a:[], p:'', w:r.w, dw:r.dw, pop:r.pop};
   if (r.f){ x.f = r.f; x.fname = r.fname; if (r.n) x.n = r.n }
-  return x;
+  return dropFakeSeries(x);
 }
 function addPool(recs){
   let n = 0;
@@ -883,7 +945,7 @@ function taste(){
     const it = item(id); if (!it) continue;
     const w = ({loved:3, seen:1.5, disliked:-.8, hated:-2, notseen:-.15, dismissed:-1, later:1}[r.s] || 0) * (S.profile.favs?.includes(id) || S.profile.favS?.includes(id) ? 2 : 1);
     (it.g||[]).forEach(g => gw[g] = (gw[g]||0) + w);
-    if (r.s === 'loved' || r.s === 'seen') (it.a||[]).forEach(a => aw[a] = (aw[a]||0) + (r.s==='loved'?2:1));
+    if (r.s === 'loved' || r.s === 'seen') (it.a||[]).forEach(a => aw[a] = (aw[a]||0) + (r.s==='loved'?3:1));
     // In welchen Jahren schaut die Person? (gesehen = ja, nicht gesehen = eher nicht)
     if (it.y){ const dec = Math.floor(it.y / 5) * 5; const yv = {loved:1.5, seen:1, disliked:.8, hated:.6, notseen:-.35}[r.s] || 0; yw[dec] = (yw[dec]||0) + yv; nY += Math.abs(yv) }
     if (WATCH(r.s)) kw[it.k] = (kw[it.k]||0) + 1;
@@ -895,6 +957,35 @@ function taste(){
   const ymax = Math.max(1, ...Object.values(yw));
   for (const y in yw) yw[y] /= ymax;
   return {gw, aw, yw, kw, nY};
+}
+/* Wie sehr mochte man etwas? 🔥 zählt gut dreimal so viel wie „Gut“; 💩 und 🤮 ziehen ab. „Nicht gesehen“ sagt nichts über den Geschmack. */
+const LOVE = {loved:1, seen:.3, disliked:-.6, hated:-1, dismissed:-.35};
+const isFav = id => S.profile.favs?.includes(id) || S.profile.favS?.includes(id);
+/* Persönlicher Geschmack für „Für dich“: zählt nicht, wie VIEL man aus einem Genre kennt, sondern wie GUT man es fand –
+   immer im Vergleich zur eigenen Durchschnitts-Bewertung. */
+function loveTaste(){
+  const bit = {}, mask = it => { let m = 0, n = 0; for (const g of it.g || []){ const b = bit[g] ??= Object.keys(bit).length; if (b < 31){ m |= 1 << b; n++ } } return [m, n] };
+  const L = [];
+  for (const [id, r] of Object.entries(S.r)){ const it = item(id), v = isFav(id) ? 1.3 : LOVE[r.s]; if (it && v !== undefined) L.push({it, v, w:WATCH(r.s)}) }
+  for (const id of Object.keys(S.likes || {})) if (liked(id) && !S.r[id]){ const it = item(id); if (it) L.push({it, v:.5}) }
+  const W = L.filter(x => x.w), mean = W.length ? W.reduce((s, x) => s + x.v, 0) / W.length : .3;
+  const gs = {}, gn = {}, gd = {};
+  for (const x of L){ [x.m, x.n] = mask(x.it); for (const g of x.it.g || []){ gs[g] = (gs[g] || 0) + x.v - mean; gn[g] = (gn[g] || 0) + 1 } }
+  for (const g in gs) gd[g] = gs[g] / (gn[g] + 3);           // wenige Bewertungen → vorsichtig
+  const pop = m => { let c = 0; while (m){ m &= m - 1; c++ } return c };
+  return {gd,
+    genre: it => (it.g || []).length ? it.g.reduce((s, g) => s + (gd[g] || 0), 0) / it.g.length : 0,
+    // ähnlichste bewertete Titel (gleiche Genre-Mischung, ähnliche Zeit, gleiche Art): fand man die eher 🔥 oder eher 💩?
+    near(it){
+      const [m, n] = mask(it); if (!n) return 0;
+      let a = 0, b = 3;
+      for (const x of L){
+        const c = pop(m & x.m); if (!c || x.it.id === it.id) continue;
+        const sim = (c * c) / (n * x.n), w = sim * sim * (Math.abs((it.y || 2010) - (x.it.y || 2010)) > 20 ? .6 : 1) * (it.k === x.it.k ? 1 : .7);
+        a += w * (x.v - mean); b += w;
+      }
+      return a / b;
+    }};
 }
 const affinity = (it, T) => (it.g||[]).reduce((s,g) => s + (T.gw[g]||0), 0) / Math.sqrt((it.g||[]).length || 1);
 
@@ -925,6 +1016,8 @@ function migrateLater(){
   return n;
 }
 migrateLater();
+Object.values(S.items).forEach(dropFakeSeries);      // falsche Reihen aus alten Speicherständen entfernen
+if (mergeTwins()) save();
 let shT = 0;
 function markShown(it, kind){
   if (!it) return;
@@ -940,10 +1033,16 @@ const shownDays = (it, kind) => { const m = S.shown[kind], t = Math.max(m[it.id]
 /* Schon bewertet – auch wenn derselbe Film unter anderer Kennung (andere Quelle) im Pool steckt */
 function ratedKeys(){
   const ks = new Set();
-  for (const id in S.r){ const i = item(id); if (!i || !i.y) continue; for (const n of new Set([norm(i.o || i.t), norm(i.t)])) for (const y of [i.y - 1, i.y, i.y + 1]) ks.add(n + '|' + y) }
+  for (const id of [...Object.keys(S.r), ...Object.keys(S.likes || {}).filter(liked)]){ const i = item(id); if (!i || !i.y) continue; for (const n of new Set([norm(i.o || i.t), norm(i.t)])) for (const y of [i.y - 1, i.y, i.y + 1]) ks.add(i.k + '|' + n + '|' + y) }
   return ks;
 }
-const isRatedDup = (it, ks) => it.y && (ks.has(norm(it.o || it.t) + '|' + it.y) || ks.has(norm(it.t) + '|' + it.y));
+const isRatedDup = (it, ks) => it.y && (ks.has(it.k + '|' + norm(it.o || it.t) + '|' + it.y) || ks.has(it.k + '|' + norm(it.t) + '|' + it.y));
+/* Karten, die nicht mehr passen, aus dem vorgeladenen Stapel nehmen: schon bewertet (auch unter anderer Kennung)
+   oder Fortsetzung von etwas, das man nicht gesehen hat. keepFront: die sichtbare Karte nicht unter dem Finger wegziehen */
+function cleanDeck(keepFront){
+  const ks = ratedKeys();
+  deckList = deckList.filter((x, i) => (keepFront && !i && !st(x.id) && !isRatedDup(x, ks)) || (!st(x.id) && !isRatedDup(x, ks) && !seriesInfo(x).earlierNo));
+}
 
 /* ---------- Entdecken (Swipe-Feed) ---------- */
 let deckList = [], history = [], dirty = true, cur = '', riseNext = false;
@@ -962,8 +1061,8 @@ function discoverScore(it, T){
   if (T.aw && (it.a||[]).some(a => T.aw[a] >= 2)) s += .5;    // Lieblingsschauspieler
   const si = seriesInfo(it);
   if (it.f){
-    if (si.earlierNo) s *= .08;          // Teil 1 nicht gesehen → Fortsetzungen kaum fragen
-    else if (si.earlierOpen) s *= .15;   // erst den früheren Teil fragen
+    if (si.earlierNo) return 0;          // Teil 1 nicht gesehen → Fortsetzungen gar nicht fragen
+    if (si.earlierOpen) s *= .15;   // erst den früheren Teil fragen
     else if (si.earlierSeen) s *= 1.6;
   }
   const sd = shownDays(it, 'd');               // schon mal gefragt, aber nicht bewertet → monatelang andere zuerst
@@ -979,7 +1078,7 @@ function nextCandidates(n){
   // Reihen, nach denen schon gefragt wurde, tauchen hier nicht nochmal auf
   const ks = ratedKeys();
   const all = [...CATALOG, ...POOL.values()].filter(it => !st(it.id) && !liked(it.id) && !inDeck.has(it.id) && !inFy.has(it.id) && !skipped.has(it.id) && !(it.f && S.fAsk?.[it.f]) && !isRatedDup(it, ks));
-  return all.map(it => [discoverScore(it, T), it]).sort((a,b) => b[0]-a[0]).slice(0, n).map(x => x[1]);
+  return all.map(it => [discoverScore(it, T), it]).filter(x => x[0] > 0).sort((a,b) => b[0]-a[0]).slice(0, n).map(x => x[1]);
 }
 const DECK_N = 5;          // 5 Karten im Voraus → Cover sind schon geladen, bevor man hinkommt
 function fillDeck(){
@@ -1093,13 +1192,17 @@ function burst(btn, s){
   }
   btn.classList.remove('fx-tap'); void btn.offsetWidth; btn.classList.add('fx-tap');
 }
+/* Wohin die Karte je Bewertung wegfliegt – „Zurück“ holt sie von genau dort wieder */
+const FLY = {seen:'translate(115%,0) rotate(7deg)', notseen:'translate(-115%,0) rotate(-7deg)', loved:'translate(0,-110%) scale(.96)', disliked:'translate(0,110%) scale(.96)', hated:'translate(0,110%) rotate(4deg) scale(.9)', like:'translate(40%,-60%) scale(.6)'};
+let flying = false;
 function rate(s, viaDrag){
-  const it = deckList[0]; if (!it) return;
+  const it = deckList[0]; if (!it || flying) return;
+  flying = true;
   const el = $('#deck .cardx:not(.back)');
   burst(s === 'like' ? el?.querySelector('.c-like') : $(`.acts .act[data-s="${s}"]`), s);
-  history.push({id:it.id, prev:st(it.id), it, like:s === 'like'});
+  history.push({id:it.id, prev:st(it.id), it, s, like:s === 'like'});
   if (s === 'like'){ setLike(it, true); skipped.add(it.id) } else setStatus(it, s);
-  const fly = {seen:'translate(115%,0) rotate(7deg)', notseen:'translate(-115%,0) rotate(-7deg)', loved:'translate(0,-110%) scale(.96)', disliked:'translate(0,110%) scale(.96)', hated:'translate(0,110%) rotate(4deg) scale(.9)', like:'translate(40%,-60%) scale(.6)'}[s];
+  const fly = FLY[s];
   if (el){
     el.style.transition = 'transform .42s cubic-bezier(.3,.7,.3,1), opacity .38s ease'; el.style.transform = fly; el.style.opacity = '0';
     const st2 = el.querySelector('.s-'+s); if (st2 && !viaDrag){ st2.style.transition = 'opacity .2s'; st2.style.opacity = .85 }
@@ -1107,6 +1210,7 @@ function rate(s, viaDrag){
   const bk = $('#deck .cardx.back');
   if (bk){ bk.style.transition = 'transform .4s cubic-bezier(.2,.8,.2,1), opacity .4s ease'; bk.style.transform = 'none'; bk.style.opacity = '1' }
   setTimeout(() => {
+    flying = false;
     deckList.shift(); advanceDeck(el);
     afterRate(it, s);
   }, viaDrag ? 260 : 320);
@@ -1115,15 +1219,26 @@ async function afterRate(it, s){
   if (WATCH(s) || s === 'notseen'){
     let ms = members(it);
     if (!ms.length && S.key) { try{ ms = await tmdbCollection(it) }catch{} }
-    const open = ms.filter(m => m.id !== it.id && !st(m.id));
-    if (open.length) franchiseSheet(it, open, s === 'notseen');
+    const len = deckList.length;
+    cleanDeck(true);
+    if (deckList.length !== len && cur === 'entdecken'){ topUpDeck(); renderDeck() }
+    const ks = ratedKeys(), yr = new Date().getFullYear();
+    const open = ms.filter(m => m.id !== it.id && !st(m.id) && !isRatedDup(m, ks) && !(m.y > yr));
+    if (open.length) franchiseSheet(it, open);
   }
 }
 $('#undo').onclick = () => {
+  if (flying) return;                                  // Karte ist noch unterwegs
   const h = history.pop(); if (!h) return;
   if (h.like){ setLike(h.it, false); skipped.delete(h.id) } else setStatus(h.it, h.prev);
   deckList = deckList.filter(x => x.id !== h.id); deckList.unshift(h.it);
-  renderDeck();
+  renderDeck(true);
+  // Wegfliegen rückwärts: Karte kommt von ihrer Seite zurück, die bisherige rutscht wieder dahinter
+  const deck = $('#deck'), el = deck.querySelector('.cardx:not(.back)'), bk = deck.querySelector('.cardx.back'), ease = 'cubic-bezier(.2,.8,.2,1)';
+  if (!el || !FLY[h.s]) return;
+  el.animate([{transform:FLY[h.s], opacity:0}, {opacity:1, offset:.5}, {transform:'none', opacity:1}], {duration:460, easing:ease});
+  el.querySelector('.s-' + h.s)?.animate([{opacity:.85}, {opacity:.85, offset:.4}, {opacity:0}], {duration:560});
+  if (bk){ const c = getComputedStyle(bk); bk.animate([{transform:'none', opacity:1}, {transform:c.transform, opacity:c.opacity}], {duration:460, easing:ease}) }
 };
 $$('.acts .act[data-s]').forEach(b => b.onclick = () => rate(b.dataset.s));
 document.addEventListener('keydown', e => {
@@ -1166,141 +1281,70 @@ function bindDrag(el){
 $('#deck').addEventListener('click', e => { const r = e.target.closest('[data-rate]'); if (r) return rate(r.dataset.rate); const b = e.target.closest('[data-more]'); if (b) openDetail(item(b.dataset.more), b.closest('.cardx')) });
 
 /* Reihen-Abfrage */
-/* Ein Titel nach dem anderen: „Kennst du auch …?“ – ein Tipp, fertig. */
+/* Ein Fenster für alles: pro Teil ein Tipp auf die Bewertung, unten ein Knopf. */
 let askQ = null;
-function franchiseSheet(it, open, neg){
+const RATE_L = [['hated', 'Richtig schlecht'], ['disliked', 'Schlecht'], ['seen', 'Gut'], ['loved', 'Richtig gut']];
+function franchiseSheet(it, open){
   if (askQ) return;                                    // nie zwei Fragen gleichzeitig
   S.fAsk = S.fAsk || {};
   const key = it.f || it.id;
   if (S.fAsk[key]) return;                             // diese Reihe wurde schon gefragt → nie wieder
   S.fAsk[key] = Date.now(); save();
-  askQ = {src:it, list:open.slice(), done:0, multi: open.length > 1 || !!neg, neg: !!neg, pick:null, rest:''};
+  askQ = {src:it, list:open.slice(), pick:new Map()};
   $('#ask').hidden = false;
-  $('#ask').classList.toggle('wide', askQ.multi);
+  $('#ask').classList.add('wide');
+  showAsk();
   requestAnimationFrame(() => $('#ask').classList.add('on'));
-  askQ.multi ? showMulti() : showAsk();
 }
-const SEEN3 = [['hated', 'Richtig schlecht'], ['disliked', 'Schlecht'], ['seen', 'Gut'], ['loved', 'Richtig gut']];
-/* Mehrere offene Teile: ein Fenster, alle auf einmal */
-function showMulti(){
-  const q = askQ; if (!q) return;
-  q.list = q.list.filter(m => !st(m.id));
-  if (!q.list.length) return closeAsk();
-  const src = q.src, n = q.list.length, fn = frName(src) || src.fname || '';
-  if (!q.pick && q.neg){
-    // „nicht gesehen“ → die anderen Teile wahrscheinlich auch nicht
-    $('#askc').innerHTML = `
-      <p class="asub">Du kennst „${esc(src.t)}“ nicht</p>
-      <h3 id="askt">${n > 1 ? 'Die anderen Teile auch nicht?' : `„${esc(q.list[0].t)}“ auch nicht?`}</h3>
-      <p class="ameta">${esc(fn)}${fn ? ' · ' : ''}${n} ${n > 1 ? 'weitere' : 'weiterer'}</p>
-      <div class="fstrip">${q.list.slice(0, 10).map(m => `<div class="fsi">${posterSlot(m)}<small>${m.n ? 'Teil ' + m.n : esc(m.y || '')}</small></div>`).join('')}</div>
-      <div class="fbig one"><button data-all="notseen" class="a-no">${ICON.notseen}<span>Stimmt, ${n > 1 ? 'keinen davon' : 'auch nicht'}</span></button></div>
-      <button id="fpick" class="fpick">Doch, ${n > 1 ? 'manche' : 'den'} – auswählen<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
-      <div class="alinks"><button id="flater">Später</button></div>`;
-    fillPosters($('#askc'));
-    $('#askc').querySelectorAll('[data-all]').forEach(b => b.onclick = () => { q.list.forEach(x => setStatus(x, 'notseen')); q.done += q.list.length; closeAsk() });
-    $('#fpick').onclick = () => { q.pick = new Map(); q.rest = 'notseen'; popBox(); showMulti() };
-    $('#flater').onclick = closeAsk;
-    return;
-  }
-  if (!q.pick){
-    $('#askc').innerHTML = `
-      <p class="asub">Du hast „${esc(src.t)}“ gesehen</p>
-      <h3 id="askt">Kennst du die anderen Teile?</h3>
-      <p class="ameta">${esc(fn)}${fn ? ' · ' : ''}${n} weitere</p>
-      <div class="fstrip">${q.list.slice(0, 10).map(m => `<div class="fsi">${posterSlot(m)}<small>${m.n ? 'Teil ' + m.n : esc(m.y || '')}</small></div>`).join('')}</div>
-      <div class="fbig">
-        <button data-all="seen" class="a-seen">${ICON.seen}<span>Alle gut</span></button>
-        <button data-all="loved" class="a-loved">${ICON.loved}<span>Alle richtig gut</span></button>
-      </div>
-      <button id="fpick" class="fpick">Nur manche – auswählen<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
-      <div class="alinks"><button data-all="notseen">Keinen gesehen</button><button id="flater">Später</button></div>`;
-    fillPosters($('#askc'));
-    $('#askc').querySelectorAll('[data-all]').forEach(b => b.onclick = () => { const s = b.dataset.all; q.list.forEach(x => setStatus(x, s)); q.done += q.list.length; closeAsk() });
-    $('#fpick').onclick = () => { q.pick = new Map(); popBox(); showMulti() };
-    $('#flater').onclick = closeAsk;
-    return;
-  }
-  // Auswahl: jeder Teil eine Zeile, drei Knöpfe; der Rest bekommt eine Sammel-Option
-  $('#askc').innerHTML = `
-    <h3 id="askt">Welche hast du gesehen?</h3>
-    <p class="ameta">Tippe bei jedem Teil an, wie er war.</p>
+function showAsk(){
+  const q = askQ, n = q.list.length, box = $('#askc');
+  const meta = m => [m.n ? 'Teil ' + m.n : '', m.y].filter(Boolean).map(esc).join(' · ');
+  box.innerHTML = `
+    <h3 id="askt">${n > 1 ? 'Kennst du die anderen Teile?' : 'Kennst du auch den anderen Teil?'}</h3>
+    <p class="ameta">Tippe an, wie du ${n > 1 ? 'sie' : 'ihn'} fandest.</p>
+    ${n > 2 ? `<div class="fall"><span>Alle auf einmal</span>${RATE_L.slice(2).map(([k, l]) => `<button data-all="${k}" class="c-${k}">${ICON[k]}${l}</button>`).join('')}</div>` : ''}
     <div class="flist">${q.list.map(m => `
       <div class="frow" data-id="${esc(m.id)}">
         <div class="fth">${posterSlot(m, 'fthumb')}</div>
-        <div class="fin2"><b>${esc(m.t)}</b><small>${[m.n ? 'Teil ' + m.n : '', m.y].filter(Boolean).map(esc).join(' · ')}</small></div>
-        <div class="fch">${SEEN3.map(([k, l]) => `<button data-k="${k}" class="c-${k}${q.pick.get(m.id) === k ? ' on' : ''}" aria-label="${l}" title="${l}">${ICON[k]}</button>`).join('')}</div>
+        <div class="fin2"><b>${esc(m.t)}</b><small>${meta(m)}<em></em></small>
+          <div class="fch">${RATE_L.map(([k, l]) => `<button data-k="${k}" class="c-${k}" aria-label="${esc(m.t)}: ${l}" title="${l}">${ICON[k]}</button>`).join('')}</div>
+        </div>
       </div>`).join('')}</div>
-    <div class="frest"><small>Alle anderen</small><div class="fseg3" style="grid-template-columns:repeat(2,1fr)">${[['', 'Offen lassen'], ['notseen', 'Nicht gesehen']].map(([k, l]) => `<button data-r="${k}" class="${q.rest === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <button id="fdone" class="btn big">Fertig</button>`;
-  fillPosters($('#askc'));
-  $('#askc').querySelectorAll('.frow').forEach(r => r.querySelectorAll('.fch button').forEach(b => b.onclick = () => {
-    const id = r.dataset.id, k = b.dataset.k;
-    if (q.pick.get(id) === k) q.pick.delete(id); else q.pick.set(id, k);
-    r.querySelectorAll('.fch button').forEach(x => x.classList.toggle('on', q.pick.get(id) === x.dataset.k));
-    r.classList.toggle('set', q.pick.has(id));
-    b.animate([{transform:'scale(.8)'}, {transform:'scale(1.12)'}, {transform:'scale(1)'}], {duration:240, easing:'ease-out'});
-  }));
-  $('#askc').querySelectorAll('.fseg3 button').forEach(b => b.onclick = () => { q.rest = b.dataset.r; $('#askc').querySelectorAll('.fseg3 button').forEach(x => x.classList.toggle('on', x === b)) });
-  $('#fdone').onclick = () => {
-    q.list.forEach(m => { const k = q.pick.get(m.id) || q.rest; if (k){ setStatus(m, k); q.done++ } });
-    closeAsk();
+    <button id="fdone" class="btn big"></button>
+    <div class="alinks"><button id="flater">Überspringen</button></div>`;
+  fillPosters(box);
+  const upd = () => {
+    box.querySelectorAll('.frow').forEach(r => {
+      const k = q.pick.get(r.dataset.id);
+      r.classList.toggle('set', !!k);
+      r.querySelector('em').textContent = k ? ' · ' + RATE_L.find(x => x[0] === k)[1] : '';
+      r.querySelectorAll('.fch button').forEach(b => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on) });
+    });
+    const c = q.pick.size;
+    $('#fdone').textContent = !c ? (n > 1 ? 'Keinen davon gesehen' : 'Nicht gesehen') : c < n ? 'Fertig – Rest nicht gesehen' : 'Fertig';
   };
+  box.querySelectorAll('.fch button').forEach(b => b.onclick = () => {
+    const id = b.closest('.frow').dataset.id, k = b.dataset.k;
+    if (q.pick.get(id) === k) q.pick.delete(id); else q.pick.set(id, k);
+    upd();
+  });
+  box.querySelectorAll('[data-all]').forEach(b => b.onclick = () => { q.list.forEach(m => q.pick.set(m.id, b.dataset.all)); upd() });
+  $('#fdone').onclick = () => { q.list.forEach(m => { if (!st(m.id)) setStatus(m, q.pick.get(m.id) || 'notseen') }); closeAsk() };
+  $('#flater').onclick = closeAsk;
+  upd();
 }
-function popBox(){ const box = $('#ask .abox'); box.classList.remove('pop'); void box.offsetWidth; box.classList.add('pop') }
 const askOpen = () => !!askQ;
 function closeAsk(){
   if (!askQ) return;
-  const n = askQ.done; askQ = null;
+  askQ = null;
   $('#ask').classList.remove('on');
   setTimeout(() => { if (!askQ){ $('#ask').hidden = true; $('#ask').classList.remove('wide') } }, 200);
-  deckList = deckList.filter(x => !st(x.id));
+  cleanDeck(); dirty = true;
   if (cur === 'entdecken') fillDeck(); else refreshView();
-}
-function showAsk(){
-  const q = askQ; if (!q) return;
-  q.list = q.list.filter(m => !st(m.id));
-  const m = q.list[0];
-  if (!m) return closeAsk();
-  const rest = q.list.length, src = q.src;
-  const meta = [m.n ? 'Teil ' + m.n : '', m.y, typeName(m)].filter(Boolean).map(esc).join(' · ');
-  $('#askc').innerHTML = `
-    <div class="aposter">${posterSlot(m)}</div>
-    <p class="asub">Du hast „${esc(src.t)}“ gesehen</p>
-    <h3 id="askt">Kennst du auch „${esc(m.t)}“?</h3>
-    <p class="ameta">${meta}</p>
-    <div class="abtns">
-      <button data-s="notseen" class="a-no">${ICON.notseen}Nein</button>
-      <button data-s="hated" class="a-hat">${ICON.hated}Richtig schlecht</button>
-      <button data-s="disliked" class="a-dis">${ICON.disliked}Schlecht</button>
-      <button data-s="seen" class="a-seen">${ICON.seen}Gut</button>
-      <button data-s="loved" class="a-loved">${ICON.loved}Richtig gut</button>
-    </div>
-    <div class="alinks">
-      ${rest >= 3 ? `<button id="aall">Alle ${rest} gesehen</button>` : ''}
-      <button id="askip">Später</button>
-    </div>
-    ${rest > 1 ? `<p class="arest">danach noch ${rest-1}</p>` : ''}`;
-  fillPosters($('#askc'));
-  $('#askc').querySelectorAll('.abtns button').forEach(b => b.onclick = () => answerAsk(b.dataset.s));
-  $('#askip').onclick = closeAsk;
-  const all = $('#aall'); if (all) all.onclick = () => { q.list.forEach(x => setStatus(x, 'seen')); q.done += q.list.length; closeAsk() };
-}
-function answerAsk(s){
-  const q = askQ; if (!q) return;
-  const m = q.list.shift(); if (!m) return;
-  setStatus(m, s); q.done++;
-  // Teil nicht gesehen → spätere Teile (nach dem gesehenen) gar nicht erst fragen
-  if (s === 'notseen' && m.n) q.list = q.list.filter(x => !(x.n && x.n > m.n && x.n > (q.src.n || 0)));
-  const box = $('#ask .abox');
-  box.classList.remove('pop'); void box.offsetWidth; box.classList.add('pop');
-  showAsk();
 }
 $('#ask').addEventListener('click', e => { if (e.target.id === 'ask') closeAsk() });
 document.addEventListener('keydown', e => {
   if (!askQ) return;
-  const m = {ArrowRight:'seen', ArrowLeft:'notseen', ArrowUp:'loved', ArrowDown:'disliked'}[e.key];
-  if (m && !askQ.multi){ e.preventDefault(); e.stopImmediatePropagation(); answerAsk(m) }
   if (e.key === 'Escape') closeAsk();
 }, true);
 
@@ -1349,7 +1393,7 @@ function peopleTaste(){
       if (w > 0) (pc[k] ||= []).push(id);
     }
   };
-  for (const [id, r] of Object.entries(S.r)){ const w = {loved:3, seen:1, disliked:-1.5, hated:-3}[r.s]; if (w) add(id, w) }
+  for (const [id, r] of Object.entries(S.r)){ const w = {loved:4, seen:1, disliked:-2, hated:-4}[r.s]; if (w) add(id, w) }
   for (const [id, t] of Object.entries(S.likes || {})) if (t > 0 && !S.r[id]) add(id, .8);
   return {pw, pc};
 }
@@ -1379,7 +1423,7 @@ let REC = null;     // Geschmacks-Bild der letzten Berechnung (für die Begründ
 /* Begründung aus dem Gesamtbild – nie mehr „weil du diesen einen Film gesehen hast“ */
 function recReason(it){
   if (!REC) return '';
-  const {P, T, watched} = REC, pp = PPL.get(it.id);
+  const {P, LT, watched} = REC, pp = PPL.get(it.id);
   const strong = (k, min) => (P.pc[k]?.length || 0) >= min && P.pw[k] > 0 && PNAME[k.slice(1)];
   if (pp){
     const d = pp.d.map(q => 'd' + q).filter(k => strong(k, 2)).sort((a, b) => P.pw[b] - P.pw[a])[0];
@@ -1387,11 +1431,14 @@ function recReason(it){
     const c = pp.c.map(q => 'c' + q).filter(k => strong(k, 3)).sort((a, b) => P.pw[b] - P.pw[a])[0];
     if (c) return `Mit ${PNAME[c.slice(1)]} · kennst du aus ${P.pc[c].length} deiner Titel`;
   }
-  const sim = watched.map(w => [simScore(it, w.it, pp) * (w.s === 'loved' ? 1.4 : 1), w.it]).filter(x => x[0] >= 3).sort((a, b) => b[0] - a[0]).slice(0, 3);
+  const sl = watched.filter(w => w.s === 'loved' || isFav(w.it.id)).map(w => [simScore(it, w.it, pp), w.it]).filter(x => x[0] >= 3)
+    .map(x => [x[0] + hue(it.id + x[1].id) / 300, x[1]]).sort((a, b) => b[0] - a[0]).slice(0, 2);      // bei Gleichstand nicht immer dieselben nennen
+  if (sl.length === 2) return `Wie deine 🔥-Filme „${sl[0][1].t}“ & „${sl[1][1].t}“`.replace('Filme', it.k === 'tv' ? 'Titel' : 'Filme');
+  const sim = watched.map(w => [simScore(it, w.it, pp), w.it]).filter(x => x[0] >= 3).sort((a, b) => b[0] - a[0]).slice(0, 3);
   if (sim.length >= 2) return `Ähnlich wie ${sim.slice(0, -1).map(x => '„' + x[1].t + '“').join(', ')} & „${sim[sim.length - 1][1].t}“`;
   if (hype(it) > .55) return '🔥 Gerade überall angesagt';
-  const top = (it.g || []).filter(g => (T.gw[g] || 0) >= .45).sort((a, b) => T.gw[b] - T.gw[a]).slice(0, 2);
-  if (top.length) return `Passt zu deinem Geschmack: ${top.join(' · ')}`;
+  const top = (it.g || []).filter(g => (LT.gd[g] || 0) > .04).sort((a, b) => LT.gd[b] - LT.gd[a]).slice(0, 2);
+  if (top.length) return `Findest du oft richtig gut: ${top.join(' · ')}`;
   return isNew(it) ? 'Neu erschienen' : '';
 }
 
@@ -1402,12 +1449,12 @@ const FYS = {};
 const fyFree = id => !st(id) && !liked(id);   // „Für dich“ zeigt nur, was noch nie bewertet wurde
 /* keepN: so viele Karten vorne bleiben stehen (die hat man schon gesehen), der Rest wird neu gemischt */
 function buildRecs(keepN = 0){
-  const T = taste();
+  const T = taste(), LT = loveTaste();
   const keep = recs.slice(0, keepN), have = new Set(keep.map(r => r.it.id));
   const watched = Object.entries(S.r).filter(([,r]) => r.s==='seen'||r.s==='loved').map(([id,r]) => ({it:item(id), s:r.s})).filter(x => x.it);
   const pool = new Map([...CATALOG, ...POOL.values(), ...Object.values(S.items)].map(i => [i.id, i]));
   const out = [], ks = ratedKeys(), inDeck = new Set(deckList.map(x => x.id)), P = peopleTaste();
-  REC = {P, T, watched};
+  REC = {P, T, LT, watched};
   if (Object.keys(P.pc).some(k => P.pc[k].length >= 2 && !(k.slice(1) in PNAME))) namePeopleSoon();
   for (const it of pool.values()){
     if (have.has(it.id) || inDeck.has(it.id)) continue;
@@ -1417,8 +1464,9 @@ function buildRecs(keepN = 0){
     if (it.y > new Date().getFullYear()) continue;
     if (shownDays(it, 'd') < 90) continue;                         // gerade bei Entdecken gefragt → nicht auch hier
     const si = seriesInfo(it);
-    // Gesamtbild: Genres aus allen Bewertungen + Regie & Schauspieler, die bei dir öfter vorkommen
-    let score = affinity(it, T) * 3 + (FYG.length ? fygPure(it) : 0), reason = null;
+    if (si.earlierNo) continue;                                    // Teil 1 nicht gesehen → Fortsetzung bringt nichts
+    // Gesamtbild: was du 🔥 fandest (Genres & ähnliche Titel) + Regie & Schauspieler; was du oft schaust zählt nur noch etwas
+    let score = affinity(it, T) * 1.2 + LT.genre(it) * 4 + LT.near(it) * 6 + (FYG.length ? fygPure(it) : 0), reason = null;
     const acts = (it.a||[]).filter(a => T.aw[a]);
     score += Math.min(2.5, acts.reduce((s,a) => s + T.aw[a], 0) * .35);
     const pp = PPL.get(it.id);
@@ -1428,28 +1476,34 @@ function buildRecs(keepN = 0){
       score += Math.max(-2, Math.min(4, cs));
     }
     if (it.f){
-      if (si.earlierNo) score -= 4;
+      const vs = si.ms.filter(m => m.id !== it.id && isWatched(m.id)).map(m => LOVE[st(m.id)]);
+      const sv = vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : 0;       // wie fandest du die Reihe bisher?
+      if (sv < 0) score += sv * 7;                                  // Reihe war 💩/🤮 → nicht weiter empfehlen
       else if (si.earlierOpen) score -= 2.5;
-      else if (si.prevSeen){ score += si.anyLoved ? 6 : 4; reason = (it.n ? 'Nächster Teil: ' : 'Aus der Welt von ') + frName(it) }
+      else if (si.prevSeen){ score += 2 + sv * 5; reason = (it.n ? 'Nächster Teil: ' : 'Aus der Welt von ') + frName(it) }
     }
-    if (it.recFrom?.length) score += 1.2 + Math.min(4, it.recFrom.length * .9);   // je mehr deiner Filme darauf zeigen, desto besser
-    score += popW(it) * 1.2 + (isNew(it) ? 1.2 : 0) + hype(it) * 2.2;
+    // Empfehlungen zu deinen Filmen: 🔥-Filme zählen viel, „Gut“ wenig, schlechte ziehen ab
+    if (it.recFrom?.length) score += Math.max(-3, Math.min(5.5, it.recFrom.reduce((s, id) => s + (isFav(id) ? 2.4 : (LOVE[st(id)] || 0) * 2), 0)));
+    // Qualität bei TMDB: gut bewertet nach vorne, schwach bewertet oder kaum bekannt nach hinten
+    if (it.votes !== undefined) score += it.votes < 150 && !isNew(it) ? -2.5 : it.va ? Math.max(-4, Math.min(3, (it.va - 6.6) * 2.4)) : 0;
+    score += popW(it) * 1.2 + (isNew(it) ? .7 : 0) + hype(it) * 1.2;
     // schon gezeigt? Diese Sitzung → ganz nach hinten; in den letzten Tagen → deutlich weniger
     const sd = shownDays(it, 'f');
     if (fySeen.has(it.id)) score -= 1000;
     else if (sd < 1) score -= 6; else if (sd < 4) score -= 3.5; else if (sd < 14) score -= 1.2;
-    // kräftig mischen, damit es sich jedes Mal anders anfühlt (wie TikTok)
-    out.push({it, score: score * (.75 + Math.random() * .5) + Math.random() * 1.6, reason});
+    // etwas mischen, damit es sich jedes Mal anders anfühlt – aber der Geschmack entscheidet
+    out.push({it, score: score + Math.random() * 2.2, reason});
   }
   out.sort((a,b) => b.score - a.score);
-  // Abwechslung: dieselbe Regie / derselbe Star nicht ständig hintereinander
+  // Abwechslung: dieselbe Regie / derselbe Star / dieselbe Genre-Mischung nicht ständig hintereinander
   const keyOf = it => { const pp = PPL.get(it.id); if (!pp) return [];
     return [...pp.d.map(q => 'd' + q), ...pp.c.map(q => 'c' + q)].filter(k => (P.pc[k]?.length || 0) >= 2 && P.pw[k] > 0) };
-  const head = out.splice(0, 160), used = {}, picked = [];
+  const head = out.splice(0, 220), used = {}, picked = [], mixOf = it => 'm' + [...(it.g || [])].sort().join();
+  const same = it => { const g = it.g || []; return (used[mixOf(it)] || 0) * .7 + (g.length ? g.reduce((s, x) => s + (used['g' + x] || 0), 0) / g.length / (picked.length + 2) * 5 : 0) };
   while (head.length){
     let bi = 0, bv = -Infinity;
-    for (let i = 0; i < head.length; i++){ const v = head[i].score - (head[i].ks ||= keyOf(head[i].it)).reduce((s, k) => s + (used[k] || 0) * (k[0] === 'd' ? 3 : 1.5), 0); if (v > bv){ bv = v; bi = i } }
-    const [r] = head.splice(bi, 1); picked.push(r); r.ks.forEach(k => used[k] = (used[k] || 0) + 1);
+    for (let i = 0; i < head.length; i++){ const v = head[i].score - (head[i].ks ||= keyOf(head[i].it)).reduce((s, k) => s + (used[k] || 0) * (k[0] === 'd' ? 3 : 1.5), 0) - same(head[i].it); if (v > bv){ bv = v; bi = i } }
+    const [r] = head.splice(bi, 1); picked.push(r); [...r.ks, mixOf(r.it), ...(r.it.g || []).map(g => 'g' + g)].forEach(k => used[k] = (used[k] || 0) + 1);
   }
   out.unshift(...picked);
   // nicht zwei Teile derselben Reihe direkt hintereinander
@@ -1464,13 +1518,16 @@ function buildRecs(keepN = 0){
 }
 /* Unendlich weiter: hinten neue Karten anhängen */
 function fyMore(){
-  let n = 0;
-  while (n < 20 && fyRest.length){ const r = fyRest.shift(); if (fyFree(r.it.id)){ recs.push(r); n++ } }
+  let n = 0; const ks = ratedKeys();
+  while (n < 20 && fyRest.length){ const r = fyRest.shift(); if (fyFree(r.it.id) && !isRatedDup(r.it, ks) && !seriesInfo(r.it).earlierNo){ recs.push(r); n++ } }
   if (!n && !fyRest.length && recs.length){ const keep = recs.length; buildRecs(keep) }   // alles durch → frisch mischen (gezeigte ganz hinten)
 }
 async function tmdbRecs(){
   if (!S.key) return;
-  const src = Object.entries(S.r).filter(([,r]) => r.s==='loved'||r.s==='seen').sort((a,b) => (b[1].s==='loved')-(a[1].s==='loved') || b[1].at-a[1].at).slice(0,6);
+  // Quellen: Lieblingsfilme, neueste 🔥, dazu wechselnde ältere 🔥; mit „Gut“ nur auffüllen
+  const by = Object.entries(S.r).sort((a,b) => b[1].at - a[1].at), lv = by.filter(([id, r]) => r.s === 'loved' || (isFav(id) && WATCH(r.s))).sort((a,b) => !!isFav(b[0]) - !!isFav(a[0]));
+  const src = [...lv.slice(0, 8), ...lv.slice(8).sort(() => Math.random() - .5).slice(0, 6)];
+  src.push(...by.filter(([id, r]) => r.s === 'seen' && !isFav(id)).slice(0, Math.max(2, 8 - src.length)));
   let added = 0;
   await Promise.all(src.map(async ([id]) => {
     const it = item(id); if (!it) return;
@@ -1484,8 +1541,7 @@ async function tmdbRecs(){
         TM[key] = {at:Date.now(), list}; saveTM();
       }
       for (const x of list){
-        if (dupOfCatalog(x)) continue;
-        const ex = item(x.id) || (POOL.set(x.id, {...x, recFrom:[]}), POOL.get(x.id));
+        const ex = knownTwin(x) || (POOL.set(x.id, {...x, recFrom:[]}), POOL.get(x.id));
         ex.recFrom = [...new Set([...(ex.recFrom||[]), id])]; added++;
       }
     }catch{}
@@ -1501,7 +1557,7 @@ function fyCard(r, i){
       ${(r.reason ??= recReason(r.it)) ? `<p class="reason"><svg viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/></svg><span>${esc(r.reason)}</span></p>` : ''}
       <div class="pwrap">${posterSlot(it)}</div>
       <div class="info">
-        <h2 class="ttl">${esc(it.t)}</h2><div class="plogos">${provLogos(cachedDet(it), it)}</div>
+        <h2 class="ttl" data-more="${esc(it.id)}">${esc(it.t)}</h2><div class="plogos">${provLogos(cachedDet(it), it)}</div>
         <div class="meta">${hype(it) > .4 ? '<span class="tag hot">🔥 Trend</span>' : isNew(it) ? '<span class="tag neu">Neu</span>' : ''}${fr}<span>${esc(it.y||'')}</span><span>·</span><span>${typeName(it)}</span>${[...(it.g||[])].sort((a,b) => FYG.includes(b) - FYG.includes(a)).slice(0,3).map(gTag).join('')}</div>
         <div class="cast">${it.a?.length ? 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>' : ''}</div>
         <div class="plot" data-desc>${esc(it.p||'')}</div>
@@ -1782,6 +1838,12 @@ function shRate(){
     <div class="shrate">${RATE4.map(k => `<button data-sr="${k}" class="r-${k} ${s === k ? 'on' : ''}">${ICON[k]}<span>${LABEL[k]}</span></button>`).join('')}</div>
     <button class="shx" data-sh="x">Abbrechen</button>`;
 }
+/* Bei „Für dich“ als geschaut bewertet → kurz bestätigen und zum nächsten Titel */
+function fyRated(it, s, card){
+  card.classList.add('gone-seen'); dirty = true;
+  toast(`„${it.t}“ gespeichert: ${LABEL[s]}`);
+  setTimeout(() => { if (+card.dataset.i === fyIdx && !fyGo(1)) renderFY(true); afterRate(it, s) }, 320);
+}
 shBox.addEventListener('click', e => {
   if (e.target === shBox) return shClose();
   if (e.target.closest('a.shpv')) return setTimeout(shClose, 150);
@@ -1796,9 +1858,8 @@ shBox.addEventListener('click', e => {
   if (b.dataset.sh === 'seen') return shRate();
   if (b.dataset.sr){
     const sr = b.dataset.sr; shClose();
-    setStatus(it, sr); burst(card.querySelector('.b-share'), sr); card.classList.add('gone-seen'); dirty = true;
-    toast(`„${it.t}“ gespeichert: ${LABEL[sr]}`);
-    setTimeout(() => { if (+card.dataset.i === fyIdx && !fyGo(1)) renderFY(true); afterRate(it, sr) }, 320);
+    setStatus(it, sr); burst(card.querySelector('.b-share'), sr);
+    fyRated(it, sr, card);
   }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') shClose() });
@@ -2116,7 +2177,10 @@ async function search(q){
   const qw = nq.split(' ').filter(w => w.length >= 2);
   const pool = new Map([...CATALOG, ...Object.values(S.items).map(x => item(x.id)), ...POOL.values()].filter(Boolean).map(i => [i.id, i]));
   const uniq = [...pool.values()].map(it => [matchScore(it, nq, qw), it]).filter(x => x[0] > 0)
-    .sort((a,b) => b[0] - a[0] || ((b[1].pop ?? 120) - (a[1].pop ?? 120))).slice(0, 20).map(x => x[1]);
+    .sort((a,b) => b[0] - a[0] || ((b[1].pop ?? 120) - (a[1].pop ?? 120))).map(x => x[1]).reduce((l, it) => {           // jeder Film nur einmal, der bewertete Eintrag gewinnt
+      const i = l.findIndex(x => sameFilm(x, it));
+      if (i < 0) l.push(it); else if (!st(l[i].id) && st(it.id)) l[i] = it;
+      return l }, []).slice(0, 20);
   // Kein Titel fängt so an → wahrscheinlich vertippt: oben „Meintest du …?“ mit dem besten Treffer
   const exact = uniq.some(it => matchScore(it, nq, qw) >= 65);
   let kwHit = null;       // Suchbegriff ist ein Genre/Stichwort bei TMDB (z. B. „heist“, „time loop“)
@@ -2228,8 +2292,11 @@ async function openDetail(it, from){
     const now = b.dataset.s || null;
     const next = st(it.id) === now ? null : now;
     setStatus(it, next);
-    deckList = deckList.filter(x => !st(x.id)); if (cur === 'entdecken') fillDeck();
-    closeDetail(); refreshView();
+    cleanDeck(); if (cur === 'entdecken') fillDeck();
+    closeDetail();
+    const fc = cur === 'fuerdich' && WATCH(next) && recs[fyIdx]?.it.id === it.id && $(`#fy .fyc[data-i="${fyIdx}"]`);
+    if (fc) return fyRated(it, next, fc);
+    refreshView();
     if (next) afterRate(it, next);
   };
   paint();
@@ -2675,7 +2742,7 @@ function route(){
   $$('.view').forEach(x => x.classList.toggle('on', x.id === 'v-'+v));
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
   placePill();
-  if (v === 'entdecken'){ deckList = deckList.filter(x => !st(x.id)); fillDeck() }
+  if (v === 'entdecken'){ cleanDeck(); fillDeck() }
   if (v === 'fuerdich'){ renderFY(true); tmdbRecs(); fyEnrichSoon() }   // wie TikTok: man landet wieder beim selben Film
   if (v === 'suche') search($('#q').value);
   if (v === 'profil'){ if (prev !== v) $('#v-profil .scrollv').scrollTop = 0; renderProfile() }

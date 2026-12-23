@@ -1143,3 +1143,25 @@ img.fin{animation:imgin .28s ease}
 .fok{position:absolute;right:16px;bottom:16px;z-index:4;width:54px;height:54px;box-shadow:0 6px 20px #0a84ff77,0 0 0 4px #0a84ff22}
 .fok svg{width:24px;height:24px;stroke-width:3}
 .fbox:has(.fok:not([hidden])) .fbody{padding-bottom:62px}
+
+/* Reihen-Abfrage: ein Fenster, große Knöpfe */
+.ask.wide .abox{display:flex;flex-direction:column;overflow:hidden}
+.ask.wide #askc{display:flex;flex-direction:column;min-height:0}
+.ask.wide .ameta{margin-bottom:12px}
+.ask .flist{margin:0 0 14px;overflow-y:auto;min-height:0;scrollbar-width:none;overscroll-behavior:contain}
+.ask .frow{align-items:stretch;gap:12px;padding:8px;flex:none}
+.ask .fth .fthumb,.ask .fth .ph{width:56px;height:84px}
+.ask .fin2 em{font-style:normal;color:var(--ink)}
+.ask .fch{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:7px}
+.ask .fch button{width:auto;height:44px;opacity:.8}
+.ask .frow.set .fch button:not(.on){opacity:.35}
+.ask .fch button.on{opacity:1}
+.fall{display:flex;align-items:center;gap:6px;margin-bottom:10px;font-size:12.5px;color:var(--mut)}
+.fall span{margin-right:auto}
+.fall button{display:flex;align-items:center;gap:5px;min-height:40px;padding:0 11px;border-radius:12px;background:var(--card2);font-size:12.5px;font-weight:600}
+.fall svg{width:16px;height:16px}.fall .emo{font-size:14px;font-style:normal}
+.ask.wide .alinks{margin-top:4px}
+/* „Für dich“: Titel antippen → groß anzeigen & bewerten */
+.fyc .ttl[data-more]{cursor:pointer}
+.fyc .ttl[data-more]::after{content:"›";margin-left:.25em;font-weight:500;opacity:.6}
+.fyc .ttl[data-more]:active{opacity:.7}
