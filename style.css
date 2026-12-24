@@ -1335,3 +1335,17 @@ img.fin{animation:imgin .28s ease}
 .sp-w{position:absolute;left:0;right:0;text-align:center;font:800 48px/1.1 Outfit,system-ui,sans-serif;letter-spacing:-.02em;white-space:nowrap}
 .sp-w span{display:inline-block;opacity:0;transform-origin:50% 100%}
 .sp-w .r{color:var(--loved)}
+/* ---- Randlos auf dem iPhone: Seiten laufen hinter Insel und Leiste durch, die Leiste schwebt darüber ---- */
+:root{--navs:calc(var(--navh) + 8px + var(--safe-b))}
+html{background:var(--bg)}
+#app{height:var(--apph,100dvh)}
+.splash{bottom:auto;height:var(--apph,100dvh)}
+#nav{position:absolute;left:0;right:0;bottom:0;z-index:10;pointer-events:none}
+#nav a{pointer-events:auto}
+#v-fuerdich,#v-profil{padding-top:0}
+.fyc .in{padding-top:calc(60px + var(--safe-t));padding-bottom:calc(18px + var(--navs))}
+.fyc .side{bottom:calc(24px + var(--navs))}
+#v-fuerdich .lock{padding-bottom:var(--navs)}
+.hero{padding-top:calc(40px + var(--safe-t))}
+.scrollv.prof{padding-bottom:var(--navs)}
+.results{padding-bottom:calc(16px + var(--navs))}

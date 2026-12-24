@@ -3,6 +3,18 @@
    Gezeichnet wird alles in EINE Leinwand, wenn möglich in einem eigenen Worker: So ruckelt nichts, während app.js noch lädt.
    (Einzelne DOM-Elemente pro Popcorn waren viel zu langsam.) Antippen überspringt sie. Lädt sich die App direkt nach dem Start
    selbst neu (z. B. nach dem Login), kommt sie nicht nochmal. */
+/* iPhone, App vom Startbildschirm: iOS meldet die Höhe manchmal ohne den Bereich hinter der Insel, dann bliebe unten ein Streifen frei.
+   Liegt die App hinter der Insel (oberer Rand > 0), gilt deshalb die echte Bildschirmhöhe. */
+(() => {
+  if (!navigator.standalone) return;
+  const fit = () => {
+    const p = document.createElement('div'); p.style.cssText = 'position:fixed;visibility:hidden;height:env(safe-area-inset-top,0px)'; document.documentElement.append(p);
+    const inset = p.offsetHeight; p.remove();
+    const full = inset > 0 && innerWidth < innerHeight && screen.height - innerHeight <= inset + 1 ? Math.max(screen.height, innerHeight) : 0;
+    if (full) document.documentElement.style.setProperty('--apph', full + 'px'); else document.documentElement.style.removeProperty('--apph');
+  };
+  fit(); addEventListener('resize', fit); addEventListener('pageshow', fit); setTimeout(fit, 400);
+})();
 (() => {
   const root = document.getElementById('splash'); if (!root) return;
   try{
@@ -14,7 +26,7 @@
 
   /* Läuft im Worker oder (ältere Handys) direkt auf der Seite – darf deshalb nichts von außen benutzen */
   function engine(cv, o, started){
-    const {W, H, B, top, down, D, TOT, LAG, SLOW, HIT, FULL, JUMP} = o, U = B / 200, BH = 236 * U, left = (W - B) / 2;   // U = eine Einheit der Zeichnung (200 × 236)
+    const {W, H, B, top, down, D, TOT, LAG, SLOW, HIT, FULL, JUMP, LAND} = o, U = B / 200, BH = 236 * U, left = (W - B) / 2;   // U = eine Einheit der Zeichnung (200 × 236)
     const c = cv.getContext('2d');
     let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, r = (a, b) => a + rnd() * (b - a);
     const sheet = (w, h, k, draw) => { const q = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(Math.ceil(w * k), Math.ceil(h * k)) : Object.assign(document.createElement('canvas'), {width:Math.ceil(w * k), height:Math.ceil(h * k)}); const x = q.getContext('2d'); x.scale(k, k); x.lineCap = 'round'; draw(x); return q };
@@ -74,39 +86,41 @@
     const gust = u => 75 * Math.sin(u * 17) + 45 * Math.sin(u * 41 + 1);                             // mal kommt mehr, mal weniger
     const drop = (x, v, land, to, what) => { const end = land + (H - top - down) / U / (V * v) + 80, a = r(0, 360), spin = r(-.45, .45), dx = r(-14, 14); fly([[0, x - dx, from(0, land, v), a], [end, x + dx, from(0, land, v) + V * v * end, a + spin * end]], to, what) };
     // 0. weit hinten: klein, dunkler, langsamer, über die ganze Breite
-    for (let i = 0, n = Math.min(420, 210 * wide); i < n; i++) drop(-edge + rnd() * (200 + 2 * edge), r(.62, .8), i / n * 2150 + r(-60, 60), far, [pick(DIM), r(13, 30)]);
+    for (let i = 0, n = Math.min(420, 150 * wide); i < n; i++) drop(-edge + rnd() * (200 + 2 * edge), r(.62, .8), i / n * (FULL + 250) + r(-60, 60), far, [pick(DIM), r(13, 30)]);
     // dahinter: überall, auch in der Nahaufnahme
-    for (let i = 0, n = Math.min(420, 225 * wide); i < n; i++){ const u = i / n; drop(-edge + rnd() * (200 + 2 * edge), r(.8, .95), u * 1950 + gust(1 - u) + r(-60, 60), rain, rnd() < .1 ? [pick(KERN), r(11, 15)] : [pick(MID), r(20, 46)]) }
+    for (let i = 0, n = Math.min(420, 165 * wide); i < n; i++){ const u = i / n; drop(-edge + rnd() * (200 + 2 * edge), r(.8, .95), u * (FULL + 130) + gust(1 - u) + r(-60, 60), rain, rnd() < .1 ? [pick(KERN), r(11, 15)] : [pick(MID), r(20, 46)]) }
     // 1. fällt links und rechts am Eimer vorbei
-    for (let i = 0, n = Math.min(420, 190 * wide); i < n; i++){ const q = 24 + rnd() * (edge + 8), u = i / n; drop(rnd() < .5 ? 200 + q : -q, r(.88, 1.18), HIT - 780 + u * (FULL - HIT + 860) + gust(u) + r(-50, 50), rain) }
+    for (let i = 0, n = Math.min(420, 140 * wide); i < n; i++){ const q = 24 + rnd() * (edge + 8), u = i / n; drop(rnd() < .5 ? 200 + q : -q, r(.88, 1.18), 110 + u * (FULL - 30) + gust(u) + r(-50, 50), rain) }
     // füllt den Eimer (verschwindet hinter der Vorderwand)
     let past = [];
-    for (let i = 0; i < 108; i++){ const u = i / 108, land = Math.max(90, HIT - 780 + u * 1130 + gust(u) * .6 + r(-30, 30)), what = any(), m = 28 + what[1] * .45, tries = [0, 1, 2].map(() => m + rnd() * (200 - 2 * m)), room = v => Math.min(99, ...past.map(p => Math.abs(p - v))), x = tries.sort((p, q) => room(q) - room(p))[0]; past = [x, ...past].slice(0, 3); fly([[0, x + r(-10, 10), from(100, land), r(-260, 260)], [land, x, 100, 0]], pop, what) }
+    for (let i = 0; i < 72; i++){ const u = i / 72, land = Math.max(90, 110 + u * (HIT + 170) + gust(u) * .6 + r(-30, 30)), what = any(), m = 28 + what[1] * .45, tries = [0, 1, 2].map(() => m + rnd() * (200 - 2 * m)), room = v => Math.min(99, ...past.map(p => Math.abs(p - v))), x = tries.sort((p, q) => room(q) - room(p))[0]; past = [x, ...past].slice(0, 3); fly([[0, x + r(-10, 10), from(100, land), r(-260, 260)], [land, x, 100, 0]], pop, what) }
     // 2. der sichtbare Berg, von unten nach oben
     [[9, 30, 170, 47], [8, 31, 171, 34], [8, 36, 160, 21], [6, 50, 154, 8], [6, 56, 146, -5], [5, 68, 134, -16], [3, 84, 116, -25], [4, 26, 172, 41]].forEach(([n, a, b, y], row) => {
       const w = [...Array(n).keys()].map(k => gold(k + row * 3)), order = w.map(v => w.filter(u => u < v).length);       // Nachbarn landen nie direkt nacheinander
       order.forEach((j, k) => {
-        const land = HIT + 330 + row % 7 * 88 + k * 88 / n + r(-14, 14), x = a + (n > 1 ? (b - a) * j / (n - 1) : 0) + r(-6, 6), yy = y + r(-6, 6), rot = r(-180, 180), hop = 10 + row * 7 + r(0, 10), far = (x - 100) * .16;
-        // beim Hüpfen des Eimers fliegt der Berg kurz hoch und plumpst zurück
-        const h = Math.max(JUMP + 250, land + 280) + row * 8;
+        const land = HIT + 240 + row % 7 * 64 + k * 64 / n + r(-14, 14), x = a + (n > 1 ? (b - a) * j / (n - 1) : 0) + r(-6, 6), yy = y + r(-6, 6), rot = r(-180, 180), hop = row > 6 ? r(2, 7) : 5 + row * 4 + r(0, 15), far = (x - 100) * r(.03, .1), up = 95 + hop * 1.9, turn = r(-28, 28);
+        // im Flug liegt das Popcorn still; erst wenn die Packung aufkommt, hüpft es leicht hoch und wieder rein
+        const h = LAND + r(0, 25), d = h + up * 2, e = d + 60 + hop * .6, z = e + 60 + hop * .6;
         fly([[0, x, from(yy, land), rot + r(-400, 400)], [land, x, yy, rot, UP], [land + 90, x + r(-4, 4), yy - r(16, 30), rot + r(-25, 25), DN], [land + 180, x, yy + 2, rot, UP], [land + 225, x, yy - 5, rot, DN], [land + 270, x, yy, rot],
-          [h, x, yy, rot, UP], [h + 150, x + far, yy - hop, rot + r(-30, 30), DN], [h + 300, x, yy + 2, rot, UP], [h + 350, x, yy - hop * .2, rot, DN], [h + 410, x, yy, rot]], row > 6 ? rim : pop, [pick(CORN), row > 6 ? r(24, 36) : row > 3 ? r(33, 47) : rnd() < .25 ? r(26, 36) : r(38, 60)]);
+          [h, x, yy, rot, UP], [h + up, x + far, yy - hop, rot + turn, DN], [d, x, yy + 1, rot, UP], [e, x, yy - hop * .18, rot + turn * .1, DN], [z, x, yy, rot]], row > 6 ? rim : pop, [pick(CORN), row > 6 ? r(24, 36) : row > 3 ? r(33, 47) : rnd() < .25 ? r(26, 36) : r(38, 60)]);
       });
     });
     // 3. ein paar prallen vom Rand ab und fliegen zur Seite weg
     for (let i = 0; i < 11; i++){
-      const s = rnd() < .5 ? 1 : -1, x = 100 + s * r(92, 104), land = HIT + 80 + i * 72 + r(-40, 40), vx = s * r(.16, .34), vy = -r(.42, .62), a0 = r(0, 360), spin = s * r(.4, .9), kf = [[0, x, from(34, land), a0 - 300]];
+      const s = rnd() < .5 ? 1 : -1, x = 100 + s * r(92, 104), land = HIT + 60 + i * 54 + r(-40, 40), vx = s * r(.16, .34), vy = -r(.42, .62), a0 = r(0, 360), spin = s * r(.4, .9), kf = [[0, x, from(34, land), a0 - 300]];
       for (let m = 0; m <= 1080; m += 60) kf.push([land + m, x + vx * m, 34 + vy * m + .00155 * m * m, a0 + spin * m]);
       fly(kf, side);
     }
     /* Kamera [Zeit, Zoom]: steht still (Brennpunkt F knapp über dem Eimer) und zoomt einmal ruhig raus */
-    const CAM = [[0, Math.log(2.6)], [SLOW, Math.log(2.6), bez(.6, 0, .2, 1)], [SLOW + 950, 0]], F = .45;
+    const CAM = [[0, Math.log(2.6)], [SLOW, Math.log(2.6), bez(.6, 0, .2, 1)], [SLOW + 780, 0]], F = .45;
     /* Zeitlupe, solange die Kamera nah dran ist; läuft beim Rauszoomen weich auf normales Tempo hoch. LAG = dadurch verlorene Zeit */
     const world = t => t < SLOW ? .42 * t : t < SLOW + 600 ? .42 * t + .58 * (t - SLOW) ** 2 / 1200 : t - LAG;
-    /* Eimer [Zeit, y, Breite, Höhe]: wackelt unter den Treffern, geht in die Knie und springt in die Mitte */
-    const G = [[0, down, 1, 1]];
-    for (let t = HIT - 300, i = 0; t < JUMP - 90; t += 75, i++) G.push([t, down, i % 2 ? 1 : 1.028, i % 2 ? 1 : .972, IO]);
-    G.push([JUMP, down, 1, 1, bez(.3, 0, .5, 1)], [JUMP + 130, down + 3, 1.13, .85, bez(.3, .1, .3, 1)], [JUMP + 370, -30, .92, 1.1, bez(.5, 0, .7, .7)], [JUMP + 500, 6, 1.09, .92, IO], [JUMP + 620, -7, .97, 1.04, IO], [JUMP + 730, 1, 1.015, .985, IO], [JUMP + 820, 0, 1, 1]);
+    /* Packung: Höhe [Zeit, y] – 0 ist die Endposition. Springt hoch, fliegt ein Stück darüber hinaus und landet genau darauf */
+    const GY = [[JUMP + 120, down, bez(.2, .62, .45, 1)], [JUMP + 500, -H * .1, bez(.5, 0, .85, .55)], [LAND, 0]];
+    /* Form [Zeit, Breite, Höhe]: wackelt unter den Treffern, holt Schwung, streckt sich im Flug, federt die Landung ab */
+    const GS = [[0, 1, 1]];
+    for (let t = HIT - 300, i = 0; t < JUMP - 90; t += 75, i++) GS.push([t, i % 2 ? 1 : 1.028, i % 2 ? 1 : .972, IO]);
+    GS.push([JUMP, 1, 1, IO], [JUMP + 120, 1.12, .86, bez(.2, .6, .4, 1)], [JUMP + 230, .94, 1.08, IO], [JUMP + 490, 1, 1, IO], [LAND, .965, 1.045, bez(.15, .6, .4, 1)], [LAND + 75, 1.1, .885, IO], [LAND + 210, .975, 1.03, IO], [LAND + 330, 1.01, .99, IO], [LAND + 430, 1, 1]);
 
     [...CORN, ...MID].forEach(q => { q.lo = sheet(60, 60, Z * .4, x => { x.imageSmoothingQuality = 'high'; x.drawImage(q, 0, 0, 60, 60) }) });   // kleine Fassung für den Blick von weiter weg
     /* m = [Breite, Höhe, x, y] – Skalierung und Verschiebung der Ebene in echten Pixeln */
@@ -119,7 +133,7 @@
     const draw = real => {
       const t = world(real);
       c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height);
-      const z = Math.exp(at(CAM, real, 1)[1]), cy = F + (.5 - F) / z, [, gy, sx, sy] = at(G, t, 3), q = z * D;
+      const z = Math.exp(at(CAM, real, 1)[1]), cy = F + (.5 - F) / z, gy = at(GY, t, 1)[1], [, sx, sy] = at(GS, t, 2), q = z * D;
       const wx = x => (W / 2 + (x - W / 2) * z) * D, wy = y => (H / 2 + (y - cy * H) * z) * D;      // Welt → Pixel
       const M0 = [q * U, q * U, wx(left), wy(top + down)];                                             // Ebene am Boden
       const M = [q * U * sx, q * U * sy, wx(left + B * (1 - sx) / 2), wy(top + gy + BH * (1 - sy))];     // Eimer, steht auf seiner Unterkante
@@ -133,9 +147,9 @@
   }
 
   const W = root.clientWidth, H = root.clientHeight, B = Math.min(190, W * .44, H * .26), BH = B * 1.18, top = H * .45 - BH / 2;
-  const o = {W, H, B, top, down:H * .93 - BH - top, D:Math.min(2, window.devicePixelRatio || 1), SLOW:900, HIT:900, FULL:1750, JUMP:1900};
-  o.LAG = .58 * (o.SLOW + 300); o.TOT = 3110 + o.LAG;           // HIT/FULL/JUMP zählen in „Popcorn-Zeit“, SLOW/TOT in echter Zeit
-  const WORD = 2280 + o.LAG;
+  const o = {W, H, B, top, down:H * .93 - BH - top, D:Math.min(2, window.devicePixelRatio || 1), SLOW:600, HIT:620, FULL:1350, JUMP:1430, LAND:2140};
+  o.LAG = .58 * (o.SLOW + 300); o.TOT = 2760 + o.LAG;           // HIT/FULL/JUMP/LAND zählen in „Popcorn-Zeit“, SLOW/TOT in echter Zeit
+  const WORD = o.LAND + 30 + o.LAG;                                   // die Schrift ploppt mit der Landung rein
   const glow = document.createElement('div'); glow.className = 'sp-glow';
   const cv = document.createElement('canvas'); cv.className = 'sp-cv'; cv.width = Math.round(W * o.D); cv.height = Math.round(H * o.D);
   const word = document.createElement('div'); word.className = 'sp-w'; word.style.top = top + BH + H * .035 + 'px'; word.style.fontSize = Math.min(50, W * .125) + 'px';
@@ -145,7 +159,7 @@
   const dom = [glow.animate([{opacity:0}, {opacity:1}], {duration:700, delay:o.JUMP + o.LAG, fill:'both', easing:'ease-out'}), ...[...word.children].map((s, i) => s.animate([
     {offset:0, opacity:0, transform:'translateY(46px) scale(.4,.5)', easing:'cubic-bezier(.2,.7,.4,1)'}, {offset:.42, opacity:1, transform:'translateY(-13px) scale(.96,1.12)', easing:'ease-in-out'},
     {offset:.64, opacity:1, transform:'translateY(4px) scale(1.08,.9)', easing:'ease-in-out'}, {offset:.83, opacity:1, transform:'translateY(-2px) scale(.99,1.03)', easing:'ease-in-out'}, {offset:1, opacity:1, transform:'none'}
-  ], {duration:470, delay:WORD + i * 32, endDelay:o.TOT - WORD - 470 - i * 32, fill:'both'}))];
+  ], {duration:420, delay:WORD + i * 20, endDelay:o.TOT - WORD - 420 - i * 20, fill:'both'}))];
   const sync = began => dom.forEach(a => { try{ a.currentTime = Math.max(0, Date.now() - began) }catch{} });      // Schrift läuft im Takt der Leinwand
 
   let worker = null;
