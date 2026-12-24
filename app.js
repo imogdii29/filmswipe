@@ -76,9 +76,11 @@ const bkReady = !BACKUP ? Promise.resolve() : fetch('/api/backup').then(r => r.o
    Die Tabelle legt supabase/setup.sql an. Jeder sieht nur seine eigenen Daten. */
 const SB = {url: String(window.SUPABASE_URL || '').replace(/\/+$/, ''), key: String(window.SUPABASE_KEY || '')};
 const CLOUD = !!(SB.url && SB.key);
+const MAIL_CODE = window.EMAIL_CODE === true;                    // Registrierung mit 6-stelligem Code (Schalter in config.js)
 let AUTH = store.get('fs_auth', null);
 const AUTH_ERR = [[/invalid login/i, 'E-Mail oder Passwort stimmt nicht.'], [/already registered|already exists/i, 'Mit dieser E-Mail gibt es schon ein Konto – melde dich an.'],
-  [/not confirmed/i, 'Bitte bestätige zuerst deine E-Mail (Link im Postfach).'], [/password.*(6|short|characters)/i, 'Das Passwort braucht mindestens 6 Zeichen.'],
+  [/not confirmed/i, 'Bitte bestätige zuerst deine E-Mail (Link im Postfach).'], [/token has expired|otp.*(expired|invalid)|invalid.*(otp|token)$/i, 'Der Code stimmt nicht oder ist abgelaufen.'],
+  [/email address not authorized|error sending/i, 'Die E-Mail konnte gerade nicht verschickt werden – versuch es später nochmal.'], [/only request this after/i, 'Warte kurz, bevor du einen neuen Code anforderst.'], [/password.*(6|short|characters)/i, 'Das Passwort braucht mindestens 6 Zeichen.'],
   [/database error saving new user/i, 'Der Benutzername ist leider schon vergeben – nimm einen anderen.'],
   [/valid email|invalid.*email|email.*invalid/i, 'Bitte gib eine gültige E-Mail ein.'], [/rate limit|too many/i, 'Zu viele Versuche – warte kurz.']];
 async function sbAuth(path, body, tok){
@@ -102,7 +104,7 @@ async function authToken(){
       try{ setSession(await sbAuth('token?grant_type=refresh_token', {refresh_token:AUTH.rt})); return true }
       catch(e){
         // nur abmelden, wenn Supabase den Token wirklich ablehnt – bei Funklöchern einfach später nochmal
-        if (/refresh token|invalid|expired|not found|revoked/i.test(e.message) && !/failed to fetch|load failed|network/i.test(e.message)){ AUTH = null; store.set('fs_auth', null); idb.set('auth', null) }
+        if (/refresh token|invalid|expired|not found|revoked|abgelaufen/i.test(e.message) && !/failed to fetch|load failed|network/i.test(e.message)){ AUTH = null; store.set('fs_auth', null); idb.set('auth', null) }
         return false;
       }
       finally{ setTimeout(() => refreshing = null, 0) }
@@ -1656,7 +1658,7 @@ function fyCard(r, i){
         <div class="meta">${hype(it) > .4 ? '<span class="tag hot">🔥 Trend</span>' : isNew(it) ? '<span class="tag neu">Neu</span>' : ''}${fr}<span>${esc(it.y||'')}</span><span>·</span><span>${typeName(it)}</span>${[...(it.g||[])].sort((a,b) => FYG.includes(b) - FYG.includes(a)).slice(0,3).map(gTag).join('')}</div>
         <div class="cast">${it.a?.length ? 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>' : ''}</div>
         <div class="plot" data-desc>${esc(it.p||'')}</div>
-        <button class="more" data-more="${esc(it.id)}">Mehr Infos</button>
+        <button class="more" data-desc aria-expanded="false">Mehr</button>
       </div>
     </div>
     <div class="side">
@@ -1808,13 +1810,14 @@ function renderFY(keepPos){
   fySync(true);
 }
 function fyMount(el){
-  fillPosters(el);
+  fillPosters(el); fyLong(el);
   const it = item(el.dataset.id); if (!it) return;
   details(it).then(d => {
     if (!el.isConnected) return;
     setLogos(el.querySelector('.plogos'), d, it);
     if (it.a?.length) el.querySelector('.cast').innerHTML = 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>';
     if (it.p) el.querySelector('.plot').textContent = it.p;
+    fyLong(el);
   }).catch(() => {});
 }
 function fyStates(el){ const id = el.dataset.id, s = st(id);
@@ -1845,11 +1848,36 @@ function fyLayout(dy, anim){
     el.style.transform = `translate3d(0,${p * h + dy}px,0)`;
   });
 }
-function fyDesc(card, on){
-  card.classList.toggle('desc', on);
-  const p = card.querySelector('.plot');
-  if (p){ p.scrollTop = 0; p.classList.toggle('long', p.scrollHeight > p.clientHeight + 2) }
+/* „Mehr“ nur zeigen, wenn die Beschreibung wirklich abgeschnitten ist */
+function fyLong(card){
+  const p = card.querySelector('.plot'), b = card.querySelector('.more');
+  if (p && b && p.clientHeight && !card.classList.contains('dopen')) b.style.visibility = p.scrollHeight > p.clientHeight + 2 ? '' : 'hidden';
 }
+/* Beschreibung auf/zu: der Text wächst nach oben über das Poster. Was er höher wird, zieht der negative Abstand wieder ab –
+   dadurch bleibt das Poster genau gleich groß. desc = Zustand, dopen = ganzer Text sichtbar (beim Zuklappen bis zum Schluss) */
+function fyDesc(card, on){
+  const p = card.querySelector('.plot'), info = card.querySelector('.info'), b = card.querySelector('.more');
+  if (!p || on === card.classList.contains('desc')) return;
+  const open = card.classList.contains('dopen'), h0 = p.getBoundingClientRect().height;
+  if (!open){
+    if (p.scrollHeight <= p.clientHeight + 2) return;            // schon alles zu sehen
+    card.dh = h0; card.dmax = h0 + card.querySelector('.pwrap').clientHeight * .75;
+  }
+  const base = card.dh;
+  card.danim?.forEach(a => a.cancel());
+  card.classList.toggle('desc', on); card.classList.add('dopen');
+  b.textContent = on ? 'Weniger' : 'Mehr'; b.setAttribute('aria-expanded', on);
+  p.style.height = 'auto';
+  const full = p.scrollHeight, h1 = on ? Math.min(full, card.dmax) : base;
+  p.style.height = h1 + 'px'; info.style.marginTop = base - h1 + 'px';
+  p.classList.toggle('long', on && full > h1 + 2);
+  if (!on) p.scrollTop = 0;
+  const o = {duration:380, easing:'cubic-bezier(.3,.8,.25,1)'};
+  const a = p.animate([{height:h0 + 'px'}, {height:h1 + 'px'}], o);
+  card.danim = [a, info.animate([{marginTop:base - h0 + 'px'}, {marginTop:base - h1 + 'px'}], o)];
+  if (!on) a.onfinish = () => { card.classList.remove('dopen'); p.style.height = info.style.marginTop = '' };
+}
+new ResizeObserver(() => $$('#fy .fyc').forEach(fyLong)).observe($('#fy'));
 function fyGo(dir){
   const n = fyIdx + dir;
   if (!fyBusy && n >= 0 && n < recs.length) $$('#fy .fyc.desc').forEach(c => fyDesc(c, false));
@@ -2263,11 +2291,12 @@ const meantHTML = t => `<button class="meant" data-q="${esc(t)}">Meintest du <b>
 $('#gbar').innerHTML = GENRES.map(g => `<button class="fchip gch" data-q="${esc(g)}" style="--gc:${gCol(g)}">${esc(g)}</button>`).join('');
 const gbarMark = q => $$('#gbar button').forEach(b => b.classList.toggle('on', norm(b.dataset.q) === norm(q)));
 $('#gbar').onclick = e => { const b = e.target.closest('[data-q]'); if (!b) return; const q = b.classList.contains('on') ? '' : b.dataset.q;
+  if (q) qSave({q}); else sOpen = false;
   $('#q').value = q; search(q); $('#results').scrollTop = 0; if (q) b.scrollIntoView({inline:'center', block:'nearest', behavior:'smooth'}) };
-$('#results').addEventListener('click', e => { const m = e.target.closest('[data-q]'); if (!m) return; e.stopPropagation(); $('#q').value = m.dataset.q; search(m.dataset.q) }, true);
+$('#results').addEventListener('click', e => { const m = e.target.closest('[data-q]'); if (!m) return; e.stopPropagation(); qSave({q:m.dataset.q}); $('#q').value = m.dataset.q; $('#q').blur(); search(m.dataset.q) }, true);
 async function search(q){
   const tok = ++qTok, box = $('#results'), nq = norm(q);
-  gbarMark(q);
+  gbarMark(q); searchMode();
   if (fActive()) return filterSearch(q);
   if (!nq){ renderSearchHome(); return }
   const SG = !genreQuery(nq) && S.key ? SUBG.find(([l, en]) => norm(l) === nq || norm(en) === nq || (nq.length >= 6 && editDist(nq, norm(l), 2) <= 2)) : null;
@@ -2321,14 +2350,45 @@ async function search(q){
   pb.then(x => { b = x; if (tok === qTok) draw(clean([...remote, ...(a || []), ...b]), a === null) });
   await Promise.all([pa, pb]);
 }
-function renderSearchHome(){
-  const recent = Object.entries(S.r).filter(([,r]) => r.s !== 'notseen' && r.s !== 'dismissed').sort((a,b) => b[1].at - a[1].at).slice(0, 12).map(([id]) => item(id)).filter(Boolean);
-  $('#results').innerHTML = (recent.length ? `<div class="sec">Zuletzt bewertet</div>${recent.map(resRow).join('')}` : '<p class="muted">Dir fällt ein Film ein? Einfach eintippen und direkt als gesehen oder gefeiert markieren.</p>');
-  fillPosters($('#results'));
+/* ---- Suche: Startansicht in der Mitte; erst beim Antippen des Feldes rutscht es hoch und die letzten Suchen kommen ---- */
+let sOpen = false;
+function searchMode(){
+  const v = $('#v-suche'), home = !sOpen && !$('#q').value.trim() && !fActive();
+  if (home === v.classList.contains('home')) return;
+  const parts = ['.srow', '#gbar'].map(s => v.querySelector(s)), y0 = parts.map(p => p.getBoundingClientRect().top);
+  v.classList.toggle('home', home);
+  if (cur !== 'suche' || !v.offsetHeight) return;
+  parts.forEach((p, n) => { p.getAnimations().forEach(a => a.cancel()); const d = y0[n] - p.getBoundingClientRect().top; if (d) p.animate([{transform:`translateY(${d}px)`}, {transform:'none'}], {duration:360, easing:'cubic-bezier(.2,.85,.25,1)'}) });
+  (home ? v.querySelector('.top') : $('#results')).animate([{opacity:0}, {opacity:1}], {duration:300, delay:80, fill:'backwards'});
 }
+$('#q').addEventListener('focus', () => { if (sOpen) return; sOpen = true; searchMode(); if (!$('#q').value.trim() && !fActive()) renderSearchHome() });
+$('#q').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const q = $('#q').value.trim(); if (q) qSave({q}); clearTimeout(qTimer); search(q); $('#q').blur() });
+$('#qx').onclick = () => { sOpen = false; clearTimeout(qTimer); $('#q').value = ''; $('#q').blur(); Object.assign(F, {k:'', g:[], yr:'', actor:'', dir:'', sort:'pop'}); renderFChips(); search('') };
+/* iPhone schiebt beim Öffnen der Tastatur manchmal die ganze Seite hoch – zurücksetzen, das Feld steht ja schon oben */
+window.visualViewport?.addEventListener('resize', () => { if (cur === 'suche' && document.activeElement === $('#q')) window.scrollTo(0, 0) });
+/* Zuletzt gesucht: Suchwörter {q} und aus der Suche geöffnete Titel {it}, neueste zuerst, nur auf diesem Gerät */
+let QH = store.get('fs_qh', []).filter(x => x && (x.q || x.it?.id));
+const qKey = x => x.it ? 'i:' + x.it.id : 'q:' + norm(x.q);
+function qSave(x){ QH = [x, ...QH.filter(h => qKey(h) !== qKey(x))].slice(0, 20); store.set('fs_qh', QH) }
+function renderSearchHome(){
+  searchMode();
+  const box = $('#results');
+  if (!sOpen){ box.innerHTML = ''; return }
+  QH.forEach(h => { if (h.it && !item(h.it.id)) POOL.set(h.it.id, {...h.it}) });
+  box.innerHTML = QH.length ? `<div class="sec qhead"><span>Zuletzt gesucht</span><button data-qall>Alle löschen</button></div>` + QH.map((h, n) => `<div class="qrow">${h.it ? resRow(item(h.it.id))
+    : `<button class="qw" data-q="${esc(h.q)}"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></i><span>${esc(h.q)}</span></button>`}<button class="qdel" data-qdel="${n}" aria-label="Entfernen"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg></button></div>`).join('')
+    : '<p class="muted qnone">Hier siehst du, was du zuletzt gesucht hast.</p>';
+  fillPosters(box);
+}
+$('#results').addEventListener('click', e => {
+  const d = e.target.closest('[data-qdel],[data-qall]'); if (!d) return; e.stopPropagation();
+  if (d.dataset.qdel !== undefined) QH.splice(+d.dataset.qdel, 1); else QH = [];
+  store.set('fs_qh', QH); renderSearchHome();
+}, true);
 $('#results').addEventListener('click', e => {
   const row = e.target.closest('.res'); if (!row) return;
   const it = item(row.dataset.id);
+  if (it) qSave({it:slim(it)});
   openDetail(it, null, true);                          // bewertet und gemerkt wird erst im Fenster
 });
 
@@ -3013,7 +3073,7 @@ $('#import').onclick = () => {
 };
 $('#reset').onclick = () => {
   confirmBox({title:'Wirklich alles löschen?', text:'Profil, Listen und Bewertungen werden aus diesem Browser entfernt. Das kann nicht rückgängig gemacht werden.', yes:'Alles löschen', no:'Abbrechen', async ok(){
-    try{ localStorage.removeItem('fs_state') }catch{}
+    try{ localStorage.removeItem('fs_state'); localStorage.removeItem('fs_qh') }catch{}
     // bewusst zurückgesetzt: leere Sicherung schreiben, damit nichts automatisch zurückkommt (alte Stände bleiben im Ordner backup/)
     if (BACKUP) await fetch('/api/backup', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({r:{}, items:{}, profile:{name:'',avatar:'',subs:[]}})}).catch(() => {});
     location.hash = ''; location.reload() }});
@@ -3081,6 +3141,7 @@ function route(){
   EDIT.forEach(b => setEdit(b, false));
   closeSheet();
   const prev = cur; cur = v;
+  if (prev !== v) sOpen = false;                                // Suche beginnt wieder in der Mitte (außer es steht noch was drin)
   const re = $('#v-entdecken'); re.getAnimations().forEach(a => a.cancel()); re.style.transform = '';
   $$('.view.under').forEach(x => x.classList.remove('under'));
   $('#app').classList.toggle('rating', v === 'entdecken');
@@ -3372,6 +3433,7 @@ function showAuth(){
   $('#authskip').hidden = CLOUD; $('#anote').hidden = CLOUD;
   if (!$('#aname').value) $('#aname').value = S.profile.name || '';
   setAuthMode(authMode);
+  if (pendMail()) showCode();                                   // App zwischendurch zu (Mail gelesen) → direkt wieder zum Code
   unProbe().then(() => setAuthMode(authMode, true));
 }
 function hideAuth(){ const a = $('#auth'); a.classList.add('gone'); setTimeout(() => { a.hidden = true; a.classList.remove('gone') }, 320) }
@@ -3408,7 +3470,13 @@ $('#aform').onsubmit = async e => {
       }
       const j = await sbAuth('signup?redirect_to=' + encodeURIComponent(location.origin + location.pathname), {email, password:pw, data:UN_OK === false ? {name} : {name, username:uname}});
       if (name) { S.profile.name = name; touchP('name'); save() }
-      if (!j.access_token){ setAuthMode('in'); $('#amail').value = email; authMsg('Fast fertig! Wir haben dir eine E-Mail geschickt – bestätige sie und melde dich dann hier an.', true); return }
+      if (!j.access_token){
+        // Supabase verrät bei schon bestätigten Adressen nichts, liefert dann aber keine "identities"
+        const u = j.user || j;
+        if (Array.isArray(u.identities) && !u.identities.length) throw new Error('Mit dieser E-Mail gibt es schon ein Konto – melde dich an.');
+        if (!MAIL_CODE){ setAuthMode('in'); $('#amail').value = email; authMsg('Fast fertig! Wir haben dir eine E-Mail geschickt – bestätige sie und melde dich dann hier an.', true); return }
+        $('#apw').value = ''; setPend(email); showCode(); codeWait(); return;
+      }
       setSession(j);
     } else {
       // ohne @ = Benutzername → passende E-Mail holen (nur bei richtigem Passwort)
@@ -3417,16 +3485,86 @@ $('#aform').onsubmit = async e => {
         if (!em) throw new Error('Benutzername oder Passwort stimmt nicht.');
         email = em;
       }
-      setSession(await sbAuth('token?grant_type=password', {email, password:pw}));
+      try{ setSession(await sbAuth('token?grant_type=password', {email, password:pw})) }
+      catch(err){
+        if (!MAIL_CODE || !/bestätige zuerst/.test(err.message)) throw err;
+        $('#apw').value = ''; setPend(email); showCode(); await sendCode(); return;      // Konto da, aber nie bestätigt → neuen Code schicken
+      }
     }
-    $('#apw').value = '';
-    hideAuth(); renderAcct(); loadUn();
-    await syncFromCloud();
-    if (Object.keys(S.r).length && !S.intro){ S.intro = true; save() }   // bestehendes Konto: kein Tutorial mehr
-    if (!S.intro) showIntro();
+    await enterApp();
   }catch(err){ authMsg(err.message) }
   finally{ btn.disabled = false; btn.classList.remove('busy') }
 };
+async function enterApp(){
+  setPend(null); $('#apw').value = '';
+  hideAuth(); renderAcct(); loadUn();
+  await syncFromCloud();
+  if (Object.keys(S.r).length && !S.intro){ S.intro = true; save() }   // bestehendes Konto: kein Tutorial mehr
+  if (!S.intro) showIntro();
+}
+/* ---- Code aus der E-Mail (Registrierung bestätigen) ---- */
+function pendMail(){ const p = store.get('fs_pend', null); return p && Date.now() - p.at < 36e5 ? p.email : '' }      // der Code gilt eine Stunde
+function setPend(email){ if (email) store.set('fs_pend', {email, at:Date.now()}); else try{ localStorage.removeItem('fs_pend') }catch{} }
+const codeMsg = (t, ok) => { $('#acerr').textContent = t; $('#acerr').className = 'aerr' + (ok ? ' ok' : '') };
+function codeView(on){ $('#acform').hidden = !on; $('#aform').hidden = on; $('#aseg').hidden = on; $('#aforgot').hidden = on || authMode === 'up' }
+function showCode(){
+  codeView(true); codeMsg(''); codeSet('');
+  $('#atitle').textContent = 'Code eingeben';
+  $('#asub').textContent = 'Wir haben dir einen 6-stelligen Code an ' + pendMail() + ' geschickt. Schau auch im Spam-Ordner nach.';
+  $('#acode').focus();
+}
+let codeT = 0;
+function codeWait(){                                             // Supabase erlaubt nur eine Mail pro Minute
+  const b = $('#acnew'), end = Date.now() + 60e3;
+  clearInterval(codeT); b.disabled = true;
+  const tick = () => { const s = Math.ceil((end - Date.now()) / 1000); if (s > 0) b.textContent = 'Neuer Code in ' + s + ' s'; else { clearInterval(codeT); b.disabled = false; b.textContent = 'Neuen Code senden' } };
+  tick(); codeT = setInterval(tick, 500);
+}
+async function sendCode(){
+  const email = pendMail(); if (!email) return leaveCode();
+  $('#acnew').disabled = true;
+  try{ await sbAuth('resend', {type:'signup', email}); setPend(email); codeMsg('Ein neuer Code ist unterwegs.', true); codeWait() }
+  catch(err){ codeMsg(err.message); $('#acnew').disabled = false }
+}
+function leaveCode(){
+  setPend(null); codeView(false); $('#asub').textContent = 'Mit Konto sind deine Filme sicher gespeichert – auf jedem Gerät.';
+  setAuthMode(authMode);
+}
+let codeBusy = false;
+$('#acform').onsubmit = async e => {
+  e.preventDefault(); if (codeBusy) return;
+  const email = pendMail(), token = $('#acode').value, box = $('#acbox');
+  if (!email){ leaveCode(); return authMsg('Der Code ist abgelaufen – melde dich an, dann kommt ein neuer.') }
+  if (token.length < 6) return codeMsg('Gib alle 6 Zahlen ein.');
+  codeBusy = true; box.classList.add('busy'); codeMsg('');
+  try{
+    setSession(await sbAuth('verify', {type:'email', email, token}));
+    box.classList.add('good');
+    await enterApp();
+    codeView(false);
+  }catch(err){
+    codeMsg(err.message);
+    if (/Code stimmt nicht/.test(err.message)) codeSet('');      // falsch → Felder leeren, gleich nochmal tippen
+    box.classList.remove('bad'); void box.offsetWidth; box.classList.add('bad'); $('#acode').focus();
+  }
+  finally{ codeBusy = false; box.classList.remove('busy', 'good') }
+};
+/* Sechs Felder, darüber liegt ein unsichtbares Eingabefeld – so klappen Einfügen und der Vorschlag der Handy-Tastatur.
+   Sind alle sechs Zahlen da, wird sofort geprüft */
+function codeSet(v){
+  $('#acode').value = v;
+  $$('#acbox i').forEach((b, i) => { b.textContent = v[i] || ''; b.classList.toggle('on', i === Math.min(v.length, 5)) });
+}
+$('#acode').oninput = () => {
+  if (codeBusy) return;
+  const v = $('#acode').value.replace(/\D/g, '').slice(0, 6);
+  codeSet(v); if (v) codeMsg('');
+  if (v.length === 6) $('#acform').requestSubmit();
+};
+/* Schreibmarke bleibt immer hinten, damit nichts mittendrin landet */
+$('#acode').onfocus = $('#acode').onclick = () => { const i = $('#acode'); i.setSelectionRange(i.value.length, i.value.length) };
+$('#acnew').onclick = sendCode;
+$('#acback').onclick = leaveCode;
 $('#aforgot').onclick = async () => {
   const email = $('#amail').value.trim();
   if (!email || !email.includes('@')) return authMsg('Gib oben deine E-Mail ein (nicht den Benutzernamen), dann schicken wir dir einen Link.');
@@ -3446,6 +3584,7 @@ $('#alogin').onclick = () => { closeSheet(); authMode = 'in'; showAuth() };
 $('#alogout').onclick = async () => {
   await cloudPushNow().catch(() => {});
   try{ if (AUTH) await sbAuth('logout', {}, AUTH.at) }catch{}
+  QH = []; store.set('fs_qh', QH);
   AUTH = null; store.set('fs_auth', null); idb.set('auth', null); delete S.syncAt; S.authSkip = false; store.set('fs_state', S);
   closeSheet(); renderAcct(); showAuth();
 };

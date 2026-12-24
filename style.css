@@ -822,17 +822,17 @@ h4 small{font-weight:500;color:var(--mut);font-size:12px;margin-left:4px}
 /* ---- v33: Beschreibung bei „Für dich“ aufklappen (wie TikTok) ---- */
 .fyc .plot{cursor:pointer;transition:color .2s}
 .fyc .plot::after{content:''}
-.fyc::after{content:'';position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .35s;
-  background:linear-gradient(to top,rgba(0,0,0,.92) 0%,rgba(0,0,0,.75) 45%,rgba(0,0,0,.15) 75%,transparent)}
-.fyc.desc::after{opacity:1}
 .fyc .in{z-index:2}
-.fyc.desc .pwrap{opacity:.35;transform:scale(.94);transition:opacity .35s,transform .35s}
-.fyc .pwrap{transition:opacity .35s,transform .35s}
-.fyc.desc .plot{display:block;-webkit-line-clamp:unset;max-height:44vh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
-  -webkit-overflow-scrolling:touch;scrollbar-width:none;line-height:1.5;color:#fff;padding-bottom:4px;animation:descin .35s cubic-bezier(.2,.8,.2,1)}
-.fyc.desc .plot::-webkit-scrollbar{display:none}
-.fyc.desc .plot.long{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent)}
-@keyframes descin{from{opacity:.6;transform:translateY(8px)}to{opacity:1;transform:none}}
+.fyc .info{position:relative;z-index:1}
+/* dunkler Verlauf hinter dem Text, liegt beim Aufklappen über dem Poster – das Poster selbst bleibt, wie es ist */
+.fyc .info::before{content:'';position:absolute;z-index:-1;inset:-90px -76px calc(-18px - var(--navs)) -18px;pointer-events:none;opacity:0;transition:opacity .35s;
+  background:linear-gradient(to top,rgba(0,0,0,.92) 0%,rgba(0,0,0,.84) 70%,rgba(0,0,0,.6) 86%,transparent)}
+.fyc.desc .info::before{opacity:1}
+.fyc.dopen .plot{display:block;-webkit-line-clamp:unset;line-height:1.42;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
+  -webkit-overflow-scrolling:touch;scrollbar-width:none;color:#fff}
+.fyc.dopen .plot::-webkit-scrollbar{display:none}
+.fyc.dopen .plot.long{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent)}
+.fyc .more{padding:6px 14px 6px 0;font-weight:600}
 .fyc .side{z-index:3}
 
 /* ---- v34: Poster ohne Groß-klein-Springen, Mosaik ohne Balken ---- */
@@ -881,7 +881,7 @@ img.fin{animation:imgin .28s ease}
 
 /* ---- v35: Platz für Text & Anbieter von Anfang an reservieren → Poster springt nicht mehr von groß auf klein ---- */
 .fyc .cast,.cardx .cast{height:1.4em;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fyc:not(.desc) .plot,.cardx .plot{line-height:1.42;height:calc(3 * 1.42em)}
+.fyc:not(.dopen) .plot,.cardx .plot{line-height:1.42;height:calc(3 * 1.42em)}
 .fyc .provslot{min-height:30px}
 
 /* ---- v35: Anbieter immer in EINER Zeile (zweite Zeile hat das Poster nachträglich verkleinert) ---- */
@@ -1336,11 +1336,13 @@ img.fin{animation:imgin .28s ease}
 .sp-w span{display:inline-block;opacity:0;transform-origin:50% 100%}
 .sp-w .r{color:var(--loved)}
 /* ---- Randlos auf dem iPhone: Seiten laufen hinter Insel und Leiste durch, die Leiste schwebt darüber ---- */
-:root{--navs:calc(var(--navh) + 8px + var(--safe-b))}
+/* --navb = Abstand der Leiste zum unteren Rand: iPhone mit Strich unten ein kleiner Rest, Handys ohne Strich 8px */
+:root{--navb:max(8px,calc(var(--safe-b) - 16px));--navs:calc(var(--navh) + var(--navb))}
 html{background:var(--bg)}
 #app{height:var(--apph,100dvh)}
 .splash{bottom:auto;height:var(--apph,100dvh)}
-#nav{position:absolute;left:0;right:0;bottom:0;z-index:10;pointer-events:none}
+#nav{position:absolute;left:0;right:0;bottom:0;z-index:10;pointer-events:none;height:var(--navs);padding-bottom:var(--navb)}
+#nav::before{bottom:var(--navb)}
 #nav a{pointer-events:auto}
 #v-fuerdich,#v-profil{padding-top:0}
 .fyc .in{padding-top:calc(60px + var(--safe-t));padding-bottom:calc(18px + var(--navs))}
@@ -1349,3 +1351,43 @@ html{background:var(--bg)}
 .hero{padding-top:calc(40px + var(--safe-t))}
 .scrollv.prof{padding-bottom:var(--navs)}
 .results{padding-bottom:calc(16px + var(--navs))}
+/* Code aus der E-Mail */
+.acform{display:flex;flex-direction:column;gap:10px}
+.acform[hidden],#aform[hidden],#aseg[hidden]{display:none}
+.acbox{position:relative;display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:4px;transition:opacity .2s}
+.acbox i{height:60px;display:grid;place-items:center;border-radius:14px;background:var(--card);border:1.5px solid var(--line);font:700 26px/1 Outfit,system-ui,sans-serif;color:var(--ink);transition:border-color .2s,box-shadow .2s}
+.acbox:focus-within i.on{border-color:#ff5a5f;box-shadow:0 0 0 4px #ff5a5f22}
+.acbox input{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;font-size:16px;cursor:text}
+.acbox.busy{opacity:.6}
+.acbox.good{opacity:1}
+.acbox.good i{border-color:#6fdc9a}
+.acbox.bad{animation:acbad .35s ease}
+@keyframes acbad{20%,60%{transform:translateX(-7px)}40%,80%{transform:translateX(7px)}}
+.acform .aerr{text-align:center}
+.acform .alink{margin-top:4px;min-height:36px}
+.acform .alink:disabled{opacity:.55}
+/* ---- Suche: Startansicht mittig, beim Antippen rutscht das Feld nach oben ---- */
+.srow{display:flex;align-items:center;margin:2px 16px 8px;position:relative;z-index:1}
+.srow .sbox{flex:1;margin:0}
+.qx{flex:none;height:44px;padding:0 0 0 12px;font-size:15px;color:var(--loved)}
+#v-suche:not(.home) .top{display:none}
+#v-suche:not(.home) .srow{margin-top:10px}
+#v-suche.home{justify-content:center;padding-bottom:var(--navs)}
+#v-suche.home .qx,#v-suche.home .results,#v-suche.home .fchips{display:none}
+#v-suche.home .top{justify-content:center;padding:0 16px 16px}
+#v-suche.home .brand{font-size:34px}
+#v-suche.home .srow{margin-bottom:16px}
+#v-suche.home .sbox input{height:50px}
+#v-suche.home .gbar{flex-wrap:wrap;justify-content:center;gap:8px;overflow:visible}
+.qhead{display:flex;align-items:center;justify-content:space-between}
+.qhead button{min-height:36px;font-size:13px;color:var(--loved)}
+.qrow{display:flex;align-items:center;border-bottom:1px solid var(--line)}
+.qrow .res{flex:1;border:0}
+.qrow .rgo{display:none}
+.qw{flex:1;display:flex;align-items:center;gap:11px;padding:7px 0;text-align:left;font-size:15px}
+.qw i{flex:none;width:40px;height:40px;border-radius:50%;background:var(--card);display:grid;place-items:center;color:var(--mut)}
+.qw svg{width:20px;height:20px}
+.qw span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qdel{flex:none;width:44px;height:44px;margin-right:-12px;display:grid;place-items:center;color:var(--mut)}
+.qdel svg{width:17px;height:17px}
+.qnone{text-align:center;margin-top:40px}

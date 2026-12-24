@@ -1,6 +1,7 @@
 /* Start-Animation: Die Kamera steht still und filmt ganz nah, wie Popcorn in Zeitlupe fällt. Dann zoomt sie nur raus: Der Eimer fängt,
    was in die Mitte fällt, der Rest fällt vorbei. Ist er voll, hüpft er in die Mitte, darunter erscheint „FilmSwipe“.
    Gezeichnet wird alles in EINE Leinwand, wenn möglich in einem eigenen Worker: So ruckelt nichts, während app.js noch lädt.
+   Safari/iPhone taktet Worker unregelmäßig: dort läuft sie direkt auf der Seite, und die App startet erst danach (window.fsCalm).
    (Einzelne DOM-Elemente pro Popcorn waren viel zu langsam.) Antippen überspringt sie. Lädt sich die App direkt nach dem Start
    selbst neu (z. B. nach dem Login), kommt sie nicht nochmal. */
 /* iPhone, App vom Startbildschirm: iOS meldet die Höhe manchmal ohne den Bereich hinter der Insel, dann bliebe unten ein Streifen frei.
@@ -25,11 +26,11 @@
   if (!root.animate) return root.remove();
 
   /* Läuft im Worker oder (ältere Handys) direkt auf der Seite – darf deshalb nichts von außen benutzen */
-  function engine(cv, o, started){
-    const {W, H, B, top, down, D, TOT, LAG, SLOW, HIT, FULL, JUMP, LAND} = o, U = B / 200, BH = 236 * U, left = (W - B) / 2;   // U = eine Einheit der Zeichnung (200 × 236)
+  function engine(cv, o, tell){
+    const {W, H, B, top, down, D, TOT, LAG, SLOW, HIT, FULL, JUMP, LAND, WORD} = o, U = B / 200, BH = 236 * U, left = (W - B) / 2;   // U = eine Einheit der Zeichnung (200 × 236)
     const c = cv.getContext('2d');
     let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, r = (a, b) => a + rnd() * (b - a);
-    const sheet = (w, h, k, draw) => { const q = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(Math.ceil(w * k), Math.ceil(h * k)) : Object.assign(document.createElement('canvas'), {width:Math.ceil(w * k), height:Math.ceil(h * k)}); const x = q.getContext('2d'); x.scale(k, k); x.lineCap = 'round'; draw(x); return q };
+    const sheet = (w, h, k, draw) => { const q = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(Math.ceil(w * k), Math.ceil(h * k)) : Object.assign(document.createElement('canvas'), {width:Math.ceil(w * k), height:Math.ceil(h * k)}); const x = q.getContext('2d'); x.scale(k, k); x.lineCap = 'round'; draw(x); return q.transferToImageBitmap ? q.transferToImageBitmap() : q };      // fertiges Bild statt Leinwand: lässt sich viel schneller zeichnen
     const grad = (g, ...s) => { s.forEach(([p, f]) => g.addColorStop(p, f)); return g };
     const Z = U * D * 2.4;                                       // Bilder etwas größer anlegen, die Kamera ist nah dran
 
@@ -141,33 +142,48 @@
       far.forEach(p => piece(p, t, M0)); rain.forEach(p => piece(p, t, M0)); part(back); pop.forEach(p => piece(p, t, M)); part(front); rim.forEach(p => piece(p, t, M)); side.forEach(p => piece(p, t, M0));
     };
     const next = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : f => setTimeout(() => f(performance.now()), 16);
-    let t0 = 0;
-    const frame = now => { if (!t0){ t0 = now; started() } const t = now - t0; draw(Math.min(t, TOT)); if (t < TOT) next(frame) };
+    /* Erst alle Bilder einmal unsichtbar zeichnen (lädt sie in die Grafikkarte), dann die Uhr starten. Hängt ein Bild,
+       läuft die Uhr höchstens 40 ms weiter: Die Bewegung wird kurz langsamer, springt aber nie. */
+    let warm = 0, prev = 0, t = 0; const cues = [['glow', JUMP + LAG], ['word', WORD], ['end', TOT]];
+    const frame = now => {
+      if (warm < 3){
+        if (!warm){ c.globalAlpha = .01; [back, front, ...KERN, ...DIM, ...CORN, ...MID].forEach(q => { c.drawImage(q, 0, 0, 60, 60); if (q.lo) c.drawImage(q.lo, 0, 0, 60, 60) }); c.globalAlpha = 1 }
+        warm++; prev = now; draw(0); return next(frame);
+      }
+      t = Math.min(TOT, t + Math.min(40, Math.max(0, now - prev))); prev = now; draw(t);
+      while (cues.length && t >= cues[0][1]) tell(cues.shift()[0]);
+      if (t < TOT) next(frame);
+    };
     next(frame);
   }
 
+  const SAFARI = 'GestureEvent' in window;
   const W = root.clientWidth, H = root.clientHeight, B = Math.min(190, W * .44, H * .26), BH = B * 1.18, top = H * .45 - BH / 2;
-  const o = {W, H, B, top, down:H * .93 - BH - top, D:Math.min(2, window.devicePixelRatio || 1), SLOW:600, HIT:620, FULL:1350, JUMP:1430, LAND:2140};
+  const o = {W, H, B, top, down:H * .93 - BH - top, D:Math.min(SAFARI ? 1.75 : 2, window.devicePixelRatio || 1), SLOW:600, HIT:620, FULL:1350, JUMP:1430, LAND:2140};
   o.LAG = .58 * (o.SLOW + 300); o.TOT = 2760 + o.LAG;           // HIT/FULL/JUMP/LAND zählen in „Popcorn-Zeit“, SLOW/TOT in echter Zeit
-  const WORD = o.LAND + 30 + o.LAG;                                   // die Schrift ploppt mit der Landung rein
+  o.WORD = o.LAND + 30 + o.LAG;                                   // die Schrift ploppt mit der Landung rein
   const glow = document.createElement('div'); glow.className = 'sp-glow';
   const cv = document.createElement('canvas'); cv.className = 'sp-cv'; cv.width = Math.round(W * o.D); cv.height = Math.round(H * o.D);
+  [glow, cv].forEach(x => { x.style.width = W + 'px'; x.style.height = H + 'px' });      // feste Maße: Ändert das iPhone beim Start die Höhe, verzerrt sich nichts
   const word = document.createElement('div'); word.className = 'sp-w'; word.style.top = top + BH + H * .035 + 'px'; word.style.fontSize = Math.min(50, W * .125) + 'px';
   [...'FilmSwipe'].forEach((ch, i) => { const s = document.createElement('span'); s.textContent = ch; if (i > 3) s.className = 'r'; word.append(s) });
   root.append(glow, cv, word);
 
-  const dom = [glow.animate([{opacity:0}, {opacity:1}], {duration:700, delay:o.JUMP + o.LAG, fill:'both', easing:'ease-out'}), ...[...word.children].map((s, i) => s.animate([
+  const dom = {glow:[glow.animate([{opacity:0}, {opacity:1}], {duration:700, fill:'both', easing:'ease-out'})], word:[...word.children].map((s, i) => s.animate([
     {offset:0, opacity:0, transform:'translateY(46px) scale(.4,.5)', easing:'cubic-bezier(.2,.7,.4,1)'}, {offset:.42, opacity:1, transform:'translateY(-13px) scale(.96,1.12)', easing:'ease-in-out'},
     {offset:.64, opacity:1, transform:'translateY(4px) scale(1.08,.9)', easing:'ease-in-out'}, {offset:.83, opacity:1, transform:'translateY(-2px) scale(.99,1.03)', easing:'ease-in-out'}, {offset:1, opacity:1, transform:'none'}
-  ], {duration:420, delay:WORD + i * 20, endDelay:o.TOT - WORD - 420 - i * 20, fill:'both'}))];
-  const sync = began => dom.forEach(a => { try{ a.currentTime = Math.max(0, Date.now() - began) }catch{} });      // Schrift läuft im Takt der Leinwand
+  ], {duration:420, delay:i * 20, fill:'both'}))};
+  Object.values(dom).flat().forEach(a => a.pause());
+  /* Die Leinwand gibt den Takt vor und ruft: Schein an, Schrift rein, fertig */
+  let finish; const ended = new Promise(f => finish = f);
+  const tell = cue => cue === 'end' ? finish() : dom[cue].forEach(a => a.play());
 
   let worker = null;
-  const local = () => engine(cv, o, () => sync(Date.now()));
-  if (cv.transferControlToOffscreen && window.Worker){
+  const local = () => engine(cv, o, tell);
+  if (!SAFARI && cv.transferControlToOffscreen && window.Worker){
     try{
-      const url = URL.createObjectURL(new Blob([`onmessage = e => (${engine})(e.data.cv, e.data.o, () => postMessage(Date.now()))`], {type:'text/javascript'}));
-      worker = new Worker(url); worker.onmessage = e => sync(e.data);
+      const url = URL.createObjectURL(new Blob([`onmessage = e => (${engine})(e.data.cv, e.data.o, postMessage)`], {type:'text/javascript'}));
+      worker = new Worker(url); worker.onmessage = e => tell(e.data);
       const off = cv.transferControlToOffscreen(); worker.postMessage({cv:off, o}, [off]);
     }catch{ if (!worker) local() }
   } else local();
@@ -181,7 +197,11 @@
     [cv, word].forEach(x => x.animate([{transform:'none'}, {transform:'scale(1.12)'}], E));       // nur der Inhalt wächst, der Rahmen bleibt im Handyformat
     setTimeout(() => { root.remove(); worker?.terminate() }, 330);
   };
-  const ready = new Promise(f => document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', f, {once:true}) : f());
-  Promise.all([dom[dom.length - 1].finished.catch(() => {}), ready]).then(out);
-  ready.then(() => { root.addEventListener('pointerdown', out); setTimeout(out, 7500) });   // Netz, falls der Browser Animationen anhält
+  /* Safari: App-Dateien erst starten, wenn das letzte Bild steht (oder angetippt wurde) */
+  let go; if (SAFARI) window.fsCalm = new Promise(f => go = f);
+  ended.then(() => go?.());
+  const ready = new Promise(f => window.fsLoaded = f);           // ruft index.html, sobald alle App-Dateien gelaufen sind
+  Promise.all([ended, ready]).then(out);
+  root.addEventListener('pointerdown', () => { go?.(); ready.then(out) });
+  setTimeout(() => { go?.(); ready.then(out) }, 6000);           // Netz, falls der Browser Animationen anhält
 })();
