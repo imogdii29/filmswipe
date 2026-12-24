@@ -20,9 +20,11 @@
 <link rel="preconnect" href="https://upload.wikimedia.org">
 <link rel="preconnect" href="https://image.tmdb.org">
 <link rel="dns-prefetch" href="https://static.tvmaze.com">
-<link rel="stylesheet" href="style.css?v=41">
+<link rel="stylesheet" href="style.css?v=42">
 </head>
 <body>
+<div id="splash" class="splash" aria-hidden="true"></div>
+<script src="splash.js?v=42"></script>
 <div id="app">
   <main id="views">
     <!-- Filme bewerten (Unterseite vom Profil) -->
@@ -140,10 +142,10 @@
   <div id="det" class="ask det" hidden><div class="dbox" role="dialog" aria-modal="true" aria-labelledby="dett"><div id="detc"></div></div></div>
   <div id="lpanel" class="lpanel" hidden>
     <div class="lpbox">
-      <div class="lphead"><h3>Meine Filme</h3><button id="lpclose" class="dx" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-      <label id="lqw" class="lq"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lq" type="search" placeholder="In deinen Filmen suchen" autocomplete="off"><button type="button" id="lqx" aria-label="Suche leeren">×</button></label>
-      <div id="ltabs2" class="seg"></div>
-      <div id="lgen" class="lgen"></div>
+      <div class="grab"></div>
+      <div class="lphead"><h3>Geschaut</h3><button id="lpclose" class="dx" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <label id="lqw" class="lq"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lq" type="search" placeholder="Titel suchen" autocomplete="off"><button type="button" id="lqx" aria-label="Suche leeren">×</button></label>
+      <div id="lkind" class="lkind"></div>
       <div id="lgrid" class="lgrid"></div>
     </div>
   </div>
@@ -184,9 +186,9 @@
     </div>
   </div>
 </div>
-<script src="config.js?v=41"></script>
-<script src="catalog.js?v=41"></script>
-<script src="data/pool.js?v=41" onerror="window.POOL_DATA=[]"></script>
-<script src="app.js?v=41"></script>
+<script src="config.js?v=42"></script>
+<script src="catalog.js?v=42"></script>
+<script src="data/pool.js?v=42" onerror="window.POOL_DATA=[]"></script>
+<script src="app.js?v=42"></script>
 </body>
 </html>

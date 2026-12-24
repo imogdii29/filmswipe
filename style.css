@@ -1199,3 +1199,139 @@ img.fin{animation:imgin .28s ease}
 #app.rating #nav{display:none}
 #v-entdecken{z-index:3;background:var(--bg);padding-bottom:var(--safe-b);touch-action:none}
 .view.under{display:flex;z-index:1;filter:brightness(.55)}
+
+/* ---- Film-Fenster: Watchlist-Knöpfe, vier Bewertungen, Aufziehen aus der Kachel ---- */
+.dwl{display:flex;flex-wrap:wrap;gap:8px}
+.drate + .dwl{margin-top:10px}
+.dwl button{display:flex;align-items:center;gap:7px;height:42px;padding:0 16px 0 13px;border-radius:99px;font-size:14px;font-weight:600;white-space:nowrap;transition:transform .15s}
+.dwl button:active{transform:scale(.95)}
+.dwl svg{width:17px;height:17px;flex:none}
+.dgold{background:linear-gradient(135deg,#ffe08a,#f5b52e 55%,#e09a12);color:#241800;box-shadow:0 6px 20px #f5b52e40}
+.dgold svg{fill:currentColor;stroke:none}
+.dunwl{background:rgba(40,36,38,.6);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.12);color:var(--ink)}
+.dunwl svg{fill:none;stroke:currentColor;stroke-width:2.2}
+.det.zoom{opacity:1;background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;transition:none}
+.det.zoom .dbox{transform:none;opacity:1;transition:none}
+/* Aufziehen: erst nur das Poster (.dghost), die Seite selbst ist so lange unsichtbar */
+.dghost{position:absolute;left:0;top:0;z-index:0;background:var(--card) center/cover;transform-origin:0 0;pointer-events:none;overflow:hidden;will-change:transform,clip-path}
+.dghost>*{width:100%;height:100%}
+.det.zout .dbox{opacity:0;transition:opacity .13s linear}
+.det:not(.pop) .dhero.ready:not(.hq) .dhimg{inset:0;height:auto;display:block}
+.det:not(.pop) .dhero.ready:not(.hq) .dhimg .poster{width:100%;max-width:none;object-position:center 18%;border-radius:0;box-shadow:none;animation:none}
+/* ---- Listen: Alle | Filme | Serien + Sortierung ---- */
+.lkind{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.lks{display:flex;padding:3px;border-radius:99px;background:var(--card)}
+.lks button{height:30px;padding:0 12px;border-radius:99px;font-size:13px;font-weight:600;color:var(--mut);white-space:nowrap}
+.lks button.on{background:var(--ink);color:var(--bg)}
+.lks small{margin-left:4px;font-size:11px;opacity:.65}
+.lsort{display:flex;align-items:center;gap:5px;height:34px;padding:0 12px 0 9px;border-radius:99px;font-size:13px;font-weight:600;background:rgba(40,36,38,.6);border:1px solid rgba(255,255,255,.1);white-space:nowrap}
+.lsort svg{width:15px;height:15px;flex:none}
+.lsort.on,.fbtn2.wlg.on{background:#ff4b3e2e;color:#ffc2bd}
+.lpanel.wl #ltabs2{display:flex}
+/* ---- Abos im Profil: nur App-Symbole ---- */
+.subside{flex-direction:row;flex-wrap:wrap;gap:7px;max-width:82px}
+.sframe,.sframe.add{width:36px;height:36px;padding:0;border-radius:10px;justify-content:center;flex:none}
+.sframe.on{border:0;box-shadow:0 3px 10px #0008}
+.sframe img{width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.sframe.add svg{width:16px;height:16px}
+.prow img{width:32px;height:32px;border-radius:9px;flex:none}
+.det.zoom.on{background:rgba(8,7,8,.75)}
+/* ---- Goldene Bewertungs-Auswahl: nur so groß wie ihre vier Knöpfe ---- */
+.dhtxt .drate.gold{display:inline-flex;gap:2px;padding:7px 6px 6px;border-radius:20px;border:0;background:linear-gradient(135deg,#ffe08a,#f5b52e 55%,#e09a12);box-shadow:0 8px 26px #f5b52e40;backdrop-filter:none;-webkit-backdrop-filter:none}
+.dhtxt .drate.gold button{width:60px;gap:3px;color:#241800;font-size:10.5px;font-weight:600;white-space:nowrap}
+.drate.gold button>svg,.drate.gold button>.emo{width:38px;height:38px;padding:9px;background:#1d1608}
+.drate.gold button>.emo{padding:0}
+.dhtxt .drate.gold .on{color:#241800}
+.drate.gold .on>*:first-child{outline:2px solid #fff}
+.dhtxt .dclr{display:block}
+.dunwl.add svg{color:var(--later);stroke-width:1.8}
+.det.pop .dwl{gap:6px}
+.det.pop .dwl button{height:40px;padding:0 12px 0 10px;font-size:13px;gap:5px}
+.res .rgo{flex:none;width:16px;height:16px;color:var(--mut)}
+.rbadge.s-later svg{color:var(--later)}
+/* ---- Sicherheitsfrage ---- */
+.cfm{position:absolute;inset:0;z-index:60;display:grid;place-items:center;padding:24px;background:rgba(8,7,8,.6);opacity:0;transition:opacity .2s}
+.cfm[hidden]{display:none}
+.cfm.on{opacity:1}
+.cfbox{width:100%;max-width:300px;padding:22px 18px 16px;border-radius:24px;background:var(--card);border:1px solid rgba(255,255,255,.1);box-shadow:0 30px 80px #000d;text-align:center;transform:scale(.92);transition:transform .28s cubic-bezier(.2,1.2,.4,1)}
+.cfm.on .cfbox{transform:none}
+.cfbox h3{font:700 20px Outfit,sans-serif;margin:0 0 6px}
+.cfbox p{margin:0 0 18px;font-size:14px;color:var(--mut)}
+.cfbox div{display:flex;gap:8px}
+.cfbox button{flex:1;height:44px;border-radius:14px;font-size:14.5px;font-weight:600;background:var(--card2)}
+.cfbox [data-c=yes]{background:var(--loved);color:#fff}
+/* ---- Listen: Filter · Filme | Serien · Sortieren in einer Zeile ---- */
+.lkind{justify-content:flex-start;gap:7px}
+.lkind .fbtn2{flex:0 1 auto;min-width:0;height:36px}
+.lkind .fbtn2 span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:76px}
+.lkind .fbtn2 svg{flex:none}
+.lkind .fbtn2.on{background:#ff4b3e2e;color:#ffc2bd}
+.lkind .fbtn2.open{background:var(--ink);color:var(--bg)}
+.lkind .fbtn2.open svg{transform:rotate(180deg)}
+.lks{flex:none}
+.lks button{padding:0 11px}
+.lsort{flex:none;margin-left:auto;height:36px;padding:0 11px 0 8px}
+.lpbox{position:relative}
+/* ---- Film öffnen: Verlauf kommt von unten, die Seite liegt durchsichtig davor ---- */
+.det.zoom .dbox{z-index:1}
+.dfade{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none}
+.dfade i{position:absolute;left:0;right:0;top:0;height:var(--hh);background:linear-gradient(180deg,#0f0d0e55 0%,transparent 22%)}
+.dfade b{position:absolute;inset:0;background:linear-gradient(180deg,transparent 42%,#0f0d0ecc 74%,var(--bg) 100%) 0 0/100% var(--hh) no-repeat,linear-gradient(var(--bg),var(--bg)) 0 calc(var(--hh) - 1px)/100% 100% no-repeat}
+.dsharp{position:absolute;inset:0;background:center/cover}
+.det.zin .dbox{background:transparent}
+.det.zin .dhimg,.det.zin .dhbg,.det.zin .dhero::after{visibility:hidden}
+.det.zout .dghost,.det.zout .dfade{z-index:9}
+/* ---- Apple-Verhalten: Menüs, Blätter, Umschalter, Hinweise ---- */
+.imenu{position:absolute;inset:0;z-index:70;touch-action:none}
+.imenu[hidden]{display:none}
+.imenu:not(.on){pointer-events:none}
+.imbox{position:absolute;min-width:236px;max-width:290px;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:none;border-radius:14px;background:rgba(40,38,40,.8);backdrop-filter:blur(40px) saturate(1.8);-webkit-backdrop-filter:blur(40px) saturate(1.8);box-shadow:0 0 0 .5px rgba(255,255,255,.14),0 16px 60px #000a;transform:scale(.25);opacity:0;transition:transform .22s cubic-bezier(.4,0,1,.8),opacity .18s}
+.imenu.on .imbox{transform:none;opacity:1;transition:transform .38s cubic-bezier(.25,1.28,.4,1),opacity .14s}
+.imbox button{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 16px;font-size:16px;font-weight:400;color:var(--ink);text-align:left;-webkit-user-select:none;user-select:none}
+.imbox button:has(.ck){padding-left:12px}
+.imbox button + button{box-shadow:inset 0 .5px 0 rgba(255,255,255,.13)}
+.imbox button.hi,.imbox button:active{background:rgba(255,255,255,.14)}
+.imbox span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.imbox small{font-size:14px;color:var(--mut)}
+.imbox i{font-style:normal;font-size:18px;width:22px;text-align:center}
+.imbox u{width:10px;height:10px;margin:0 6px;border-radius:50%}
+.imbox svg{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7}
+.imbox .ck{width:16px;height:16px;stroke-width:2.8;opacity:0}
+.imbox [aria-checked=true] .ck{opacity:1}
+.imbox .bad{color:#ff5a52}
+.imbox hr{height:8px;margin:0;border:0;background:rgba(0,0,0,.28)}
+.imbox h6{margin:0;padding:10px 16px 6px;font-size:12.5px;font-weight:500;color:var(--mut)}
+.mopen{opacity:.45}
+.lkind .fbtn2,.lsort{touch-action:none;transition:opacity .25s,background .25s}
+.gi,.res{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;transition:transform .3s cubic-bezier(.25,1.3,.4,1),opacity .2s}
+.gi.mlift{transform:scale(1.06);z-index:2;box-shadow:0 14px 40px #000c}
+.res.mlift{transform:scale(1.02)}
+.lks{position:relative}
+.lks i{position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:99px;background:var(--ink);opacity:0;transform:scale(.85);transition:transform .34s cubic-bezier(.3,1.15,.4,1),opacity .18s}
+.lks[data-on=movie] i{opacity:1;transform:none}
+.lks[data-on=tv] i{opacity:1;transform:translateX(100%)}
+.lks button{position:relative;width:62px;padding:0;transition:color .2s}
+.lks button.on{background:none}
+.lpbox{padding-top:0;transform:translateY(100%);transition:transform .44s cubic-bezier(.32,.72,0,1)}
+.lpanel{transition:opacity .3s ease .08s,backdrop-filter .4s,-webkit-backdrop-filter .4s}
+.sheet{transition:transform .44s cubic-bezier(.32,.72,0,1)}
+.shp{transition:transform .44s cubic-bezier(.32,.72,0,1)}
+.grab{position:relative;flex:none;width:36px;margin:6px auto 8px;background:rgba(255,255,255,.28);cursor:grab;touch-action:none}
+.grab::after{content:'';position:absolute;inset:-8px -140px -10px}
+.lphead,.sheet h3,.sht{touch-action:none}
+.cfbox{max-width:272px;padding:20px 0 0;border:0;border-radius:16px;overflow:hidden;background:rgba(42,40,42,.86);backdrop-filter:blur(40px) saturate(1.8);-webkit-backdrop-filter:blur(40px) saturate(1.8);box-shadow:0 0 0 .5px rgba(255,255,255,.14),0 30px 80px #000d;transform:scale(1.14);transition:transform .3s cubic-bezier(.2,.9,.3,1)}
+.cfbox h3{font-size:17px;margin:0 16px 4px}
+.cfbox p{margin:0 18px 18px;font-size:13.5px;line-height:1.35;color:#d5cfc8}
+.cfbox div{gap:0;border-top:.5px solid rgba(255,255,255,.16)}
+.cfbox button,.cfbox [data-c=yes]{height:46px;border-radius:0;background:none;color:var(--ink);font-size:16.5px;font-weight:400;outline-offset:-3px}
+.cfbox button + button,.cfbox [data-c=yes]{border-left:.5px solid rgba(255,255,255,.16);color:#ff5a52;font-weight:600}
+.cfbox button:active{background:rgba(255,255,255,.12)}
+/* ---- Hinweise: nur noch Fehler u. Ä., klein und unten statt oben ---- */
+.toast{top:auto;bottom:calc(96px + var(--safe-b));transform:translate(-50%,8px);background:rgba(48,46,48,.88);backdrop-filter:blur(30px) saturate(1.7);-webkit-backdrop-filter:blur(30px) saturate(1.7);color:var(--ink);border-radius:99px;font-size:13px;padding:9px 15px}
+/* ---- Start-Animation (splash.js) ---- */
+.splash{position:fixed;inset:0;max-width:480px;margin:0 auto;z-index:200;overflow:hidden;background:var(--bg);touch-action:none;-webkit-user-select:none;user-select:none}
+.sp-glow{position:absolute;inset:0;background:radial-gradient(90% 55% at 50% 45%,#5a1f22 0%,#0f0d0e00 100%);opacity:0}
+.sp-cv{position:absolute;inset:0;width:100%;height:100%}
+.sp-w{position:absolute;left:0;right:0;text-align:center;font:800 48px/1.1 Outfit,system-ui,sans-serif;letter-spacing:-.02em;white-space:nowrap}
+.sp-w span{display:inline-block;opacity:0;transform-origin:50% 100%}
+.sp-w .r{color:var(--loved)}

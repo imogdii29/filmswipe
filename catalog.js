@@ -208,18 +208,18 @@ window.FRANCHISES = {
 };
 
 window.PROVIDERS = [
-  {id:'netflix',n:'Netflix',c:'#e50914'},
-  {id:'prime',n:'Prime Video',c:'#1399ff'},
-  {id:'disney',n:'Disney+',c:'#113ccf'},
-  {id:'apple',n:'Apple TV+',c:'#333'},
-  {id:'wow',n:'WOW',c:'#6d2077'},
-  {id:'paramount',n:'Paramount+',c:'#0064ff'},
-  {id:'rtl',n:'RTL+',c:'#ff6a00'},
-  {id:'joyn',n:'Joyn',c:'#0a8c6e'},
-  {id:'magenta',n:'MagentaTV',c:'#e20074'},
-  {id:'crunchy',n:'Crunchyroll',c:'#f47521'},
-  {id:'mubi',n:'MUBI',c:'#222'},
-  {id:'arte',n:'ARD/ZDF Mediathek',c:'#3d5a80'}
+  {id:'netflix',n:'Netflix',c:'#e50914',l:'/rK1KljqmbvO9HQa1PBFLILWah72.png'},
+  {id:'prime',n:'Prime Video',c:'#1399ff',l:'/gMZdpavHmxFNnLpMHwVxfqeux2g.png'},
+  {id:'disney',n:'Disney+',c:'#113ccf',l:'/5eZ872CghnHFLB1j8grszbrx0dx.png'},
+  {id:'apple',n:'Apple TV+',c:'#333',l:'/v9SnyvYt0U3KGgBH3Sbh3z4yODe.png'},
+  {id:'wow',n:'WOW',c:'#6d2077',l:'/2o26YwA7tXQ7I6CSrMvO9Rj4oNi.png'},
+  {id:'paramount',n:'Paramount+',c:'#0064ff',l:'/pkx3klJlwW5JdtaulvDx6hDNtch.png'},
+  {id:'rtl',n:'RTL+',c:'#ff6a00',l:'/er0P3HwuVruKgnOqF8CoNdAAPPD.png'},
+  {id:'joyn',n:'Joyn',c:'#0a8c6e',l:'/fXtgvU410LTT6NjQ4ERdUzoUHQC.png'},
+  {id:'magenta',n:'MagentaTV',c:'#e20074',l:'/f1uWfExJA6DSAvuTL0YJ9Kyftfg.png'},
+  {id:'crunchy',n:'Crunchyroll',c:'#f47521',l:'/uFL3c4Cq8M6WoLymlC5Y8bmGytV.png'},
+  {id:'mubi',n:'MUBI',c:'#222',l:'/k7iSlvgWzZuO4zU5PcBjhABMuia.png'},
+  {id:'arte',n:'ARD/ZDF Mediathek',c:'#3d5a80',l:'/t3BatjPEMio5Y6uNZ2OpUifOrEK.png'}
 ];
 // TMDB-Anbieternamen -> eigene IDs
 window.PROVIDER_MATCH = [

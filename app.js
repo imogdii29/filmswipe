@@ -46,8 +46,11 @@ if (!S.key && window.TMDB_KEY) S.key = String(window.TMDB_KEY).trim();
 /* Sicherung als Datei auf dem PC (nur über den lokalen Server auf localhost) */
 const BACKUP = location.hostname === 'localhost';
 let bkT = 0;
-const pushBackup = () => { if (!BACKUP) return; clearTimeout(bkT); bkT = setTimeout(() =>
-  fetch('/api/backup', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(S), keepalive:true}).catch(() => {}), 1500) };
+const pushBackup = () => { if (!BACKUP) return; clearTimeout(bkT); bkT = setTimeout(() => {
+  const body = JSON.stringify(S);
+  // keepalive erlaubt nur 64 KB – größere Sicherungen schlugen damit still fehl und die Datei blieb veraltet
+  fetch('/api/backup', {method:'POST', headers:{'Content-Type':'application/json'}, body, keepalive: body.length < 30000}).catch(() => {});
+}, 1500) };
 let idbT = 0;
 const idbSave = () => { clearTimeout(idbT); idbT = setTimeout(() => idb.set('state', JSON.parse(JSON.stringify(S))), 400) };
 const save = () => { store.set('fs_state', S); idbSave(); pushBackup(); cloudPush() };
@@ -118,7 +121,7 @@ const idbRestore = (async () => {
     if (s.fAsk) S.fAsk = Object.assign({}, s.fAsk, S.fAsk);
     if (n || !store.get('fs_state', null)) store.set('fs_state', S);
     if (n) idbRestore.n = n;
-    if (n && window.fsStarted){ resetFr(); dirty = true; route() }   // kam erst nach dem Start → Feeds trotzdem bereinigen
+    if (n && window.fsStarted){ resetFr(); dirty = true; fyPurge(); route() }   // kam erst nach dem Start → Feeds trotzdem bereinigen
   }
   idbSave();
 })().catch(() => {});
@@ -131,7 +134,7 @@ async function cloudPull(){
 let clT = 0;
 async function cloudPushNow(skipPull){
   const t = await authToken(); if (!t) return false;
-  if (!skipPull){ try{ const c = await cloudPull(); if (c?.state && mergeState(c.state)){ resetFr(); dirty = true; store.set('fs_state', S) } }catch{} }
+  if (!skipPull){ try{ const c = await cloudPull(); if (c?.state && mergeState(c.state)){ resetFr(); dirty = true; store.set('fs_state', S); if (fyPurge() && cur === 'fuerdich' && !fyBusy) renderFY(true) } }catch{} }
   const now = new Date().toISOString();
   const r = await fetch(SB.url + '/rest/v1/user_state', {method:'POST', headers:{apikey:SB.key, Authorization:'Bearer ' + t, 'Content-Type':'application/json', Prefer:'resolution=merge-duplicates,return=minimal'},
     body:JSON.stringify({user_id:AUTH.id, state:S, updated_at:now})});
@@ -188,7 +191,7 @@ async function syncFromCloud(){
     const n = mergeState(c.state);
     S.syncAt = c.updated_at; store.set('fs_state', S); idbSave(); pushBackup();
     await cloudPushNow(true);
-    if (n){ resetFr(); dirty = true; cleanDeck(); route() }   // neue Bewertungen von anderen Geräten sofort übernehmen
+    if (n){ resetFr(); dirty = true; cleanDeck(); fyPurge(); route() }   // neue Bewertungen von anderen Geräten sofort übernehmen
   }catch(e){ /* offline – später nochmal */ }
 }
 const PC = store.get('fs_posters', {});      // Cover-Cache
@@ -238,7 +241,8 @@ const fakeSeries = x => !!x.f && x.f.startsWith('wd:') && (NOSERIES_ID.has(x.f) 
 function dropFakeSeries(x){ if (fakeSeries(x)){ delete x.f; delete x.fname; delete x.n } return x }
 /* Ist das derselbe Film, nur aus einer anderen Quelle (Katalog, Wikidata, TMDB)? Vorsichtig: gleiche Quelle oder andere TMDB-Nummer = anderer Film */
 const srcOf = it => CAT.has(it.id) ? 'cat' : it.id.split(':')[0];
-const tmdbNo = it => it.tmdb || TM['id:' + it.id] || null;
+const TNO = {};                                // Titel-id → TMDB-Nummer (dauerhaft gemerkt, siehe loadTmdbNos)
+const tmdbNo = it => it.tmdb || TNO[it.id] || TM['id:' + it.id] || null;
 function sameFilm(a, b){
   if (a.id === b.id || a.k !== b.k || srcOf(a) === srcOf(b)) return false;
   const ta = tmdbNo(a), tb = tmdbNo(b);
@@ -557,15 +561,15 @@ async function details(it){
 async function detailsBase(it){
   if (!S.key) return wdEnrich(it);
   const key = 'd:'+it.id;
-  if (TM[key] && TM[key].v === 3 && Date.now() - TM[key].at < 864e5) return TM[key];
+  if (TM[key] && TM[key].v === 4 && Date.now() - TM[key].at < 864e5) return TM[key];
   const id = await tmdbId(it); if (!id) return wdEnrich(it);
   const j = await tmdb(`/${it.k==='tv'?'tv':'movie'}/${id}`, {append_to_response:'credits,watch/providers'});
   const pr = j['watch/providers']?.results?.DE || {};
   const IMG = 'https://image.tmdb.org/t/p/';
-  const pv = (list, t) => (list||[]).map(p => ({n:p.provider_name, logo:p.logo_path ? IMG+'w92'+p.logo_path : null, t, url:provUrl(p.provider_name, it)}));
+  const pv = (list, t) => (list||[]).map(p => ({n:p.provider_name, logo:p.logo_path ? IMG+'w92'+p.logo_path : null, t, url:null}));
   const provs = [...pv(pr.flatrate,'abo'), ...pv(pr.free,'gratis'), ...pv(pr.ads,'gratis'), ...pv(pr.rent,'leihen'), ...pv(pr.buy,'kaufen')]
     .filter((p, i, a) => a.findIndex(x => x.n === p.n) === i);
-  const d = {v:3, at:Date.now(), cast:(j.credits?.cast||[]).slice(0,4).map(c=>c.name),
+  const d = {v:4, at:Date.now(), cast:(j.credits?.cast||[]).slice(0,4).map(c=>c.name),
     castFull:(j.credits?.cast||[]).slice(0,40).map(c => ({n:c.name, r:c.character, img:c.profile_path ? IMG+'w185'+c.profile_path : null})),
     provs, link: pr.link || null,
     prov:[...new Set((pr.flatrate||[]).concat(pr.free||[], pr.ads||[]).map(p=>p.provider_name))],
@@ -580,16 +584,73 @@ async function detailsBase(it){
 const provId = name => PROVIDER_MATCH.find(([re]) => re.test(name))?.[1];
 /* Link zum Anbieter, wenn wir nur den Namen kennen (TMDB): direkt in dessen Suche, sonst JustWatch */
 const jwSearch = it => 'https://www.justwatch.com/de/Suche?q=' + encodeURIComponent(it.t);
-const PSEARCH = {netflix:'https://www.netflix.com/search?q=', prime:'https://www.amazon.de/s?i=instant-video&k=', disney:'https://www.disneyplus.com/de-de/search?q=',
-  apple:'https://tv.apple.com/de/search?term=', crunchy:'https://www.crunchyroll.com/de/search?q=', mubi:'https://mubi.com/de/search/films?query='};
-const provUrl = (name, it) => { const b = PSEARCH[provId(name)]; return b ? b + encodeURIComponent(it.t) : jwSearch(it) };
+/* Pro Anbieter: Suche auf der Website (nur geprüfte Adressen; home = hat keine verlinkbare Suche) und die Android-App */
+const APPS = {
+  netflix:{q:'https://www.netflix.com/search?q=', app:'com.netflix.mediaclient'},
+  prime:{q:'https://www.primevideo.com/search?phrase=', app:'com.amazon.avod.thirdpartyclient'},
+  disney:{home:'https://www.disneyplus.com/de-de', app:'com.disney.disneyplus'},
+  apple:{q:'https://tv.apple.com/de/search?term=', app:'com.apple.atve.androidtv.appletv'},
+  wow:{home:'https://www.wowtv.de/', app:'de.sky.online'},
+  paramount:{home:'https://www.paramountplus.com/de/', app:'com.cbs.ca'},
+  rtl:{q:'https://plus.rtl.de/suche?term=', app:'de.rtli.tvnow'},
+  joyn:{q:'https://www.joyn.de/suche?q=', app:'de.prosiebensat1digital.seventv'},
+  magenta:{home:'https://web.magentatv.de/'},
+  crunchy:{q:'https://www.crunchyroll.com/de/search?q=', app:'com.crunchyroll.crunchyroid'},
+  mubi:{q:'https://mubi.com/de/search/films?query=', app:'com.mubi'},
+  ard:{q:'https://www.ardmediathek.de/suche/', app:'de.swr.avp.ard'},
+  zdf:{q:'https://www.zdf.de/suche?q='},
+  hbo:{home:'https://www.hbomax.com/', app:'com.wbd.stream'},
+  youtube:{q:'https://www.youtube.com/results?search_query=', app:'com.google.android.youtube'}
+};
+/* Kanäle (z. B. „Paramount+ Amazon Channel“) laufen in der App des Verkäufers, nicht beim Sender selbst */
+const appKey = n => /apple tv/i.test(n) && !/amazon/i.test(n) ? 'apple' : /amazon|prime video/i.test(n) ? 'prime' : /hbo/i.test(n) ? 'hbo' : /youtube/i.test(n) ? 'youtube'
+  : /^ard/i.test(n) ? 'ard' : /^zdf/i.test(n) ? 'zdf' : /arte|wow presents/i.test(n) ? null : provId(n);
+const UA = navigator.userAgent, ANDROID = /Android/i.test(UA), IOS = /iPhone|iPad|iPod/i.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+/* Direkt zum Titel statt in die Suche: Kennungen bei Netflix, Apple TV und Crunchyroll stehen in Wikidata */
+const XRUN = new Map();
+function titleIds(it){
+  const key = 'x:' + it.id, c = TM[key];
+  if (c && Date.now() - c.at < 30 * 864e5) return Promise.resolve(c);
+  if (XRUN.has(it.id)) return XRUN.get(it.id);
+  const p = (async () => {
+    const no = tmdbNo(it) || (S.key && !it.id.startsWith('wd:') ? await tmdbId(it) : null);
+    const who = /^wd:Q\d+$/.test(it.id) ? `VALUES ?i { ${it.id} }` : no ? `?i wdt:${it.k === 'tv' ? 'P4983' : 'P4947'} "${+no}".` : null;
+    if (!who) return null;
+    const rows = await sparql(`SELECT ?p ?v WHERE { ${who} VALUES ?p { wdt:P1874 wdt:P9586 wdt:P9751 wdt:P11330 } ?i ?p ?v }`), o = {at:Date.now()};
+    for (const b of rows) o[({P1874:'netflix', P9586:'apple', P9751:'apple', P11330:'crunchy'})[b.p.value.split('/').pop()]] ??= b.v.value;
+    TM[key] = o; saveTM(); return o;
+  })().catch(() => null).finally(() => XRUN.delete(it.id));
+  XRUN.set(it.id, p); return p;
+}
+function provUrl(p, it){
+  const k = appKey(p.n), A = APPS[k], x = TM['x:' + it.id];
+  if (p.url){                                             // JustWatch kennt die genaue Seite
+    const g = k === 'prime' && (ANDROID || IOS) && p.url.match(/[?&]gti=([\w.-]+)/);
+    return g ? 'https://app.primevideo.com/detail?gti=' + g[1] : p.url;
+  }
+  if (k === 'netflix' && x?.netflix) return 'https://www.netflix.com/title/' + encodeURIComponent(x.netflix);
+  if (k === 'apple' && x?.apple) return `https://tv.apple.com/de/${it.k === 'tv' ? 'show' : 'movie'}/${encodeURIComponent(x.apple)}`;
+  if (k === 'crunchy' && x?.crunchy) return 'https://www.crunchyroll.com/de/series/' + encodeURIComponent(x.crunchy);
+  return A?.q ? A.q + encodeURIComponent(it.t) : A?.home || jwSearch(it);
+}
+const provA = (p, it) => `href="${esc(provUrl(p, it))}" target="_blank" rel="noopener" data-pn="${esc(p.n)}" data-pi="${esc(it.id)}" data-pu="${esc(p.url || '')}"`;
+/* Android: App öffnen, falls installiert, sonst die Website. iPhone macht das bei normalen Links zum Anbieter selbst. PC: Website in neuem Tab. */
+const androidLink = (url, app) => `intent://${url.replace(/^https:\/\//, '')}#Intent;scheme=https;package=${app};S.browser_fallback_url=${encodeURIComponent(url)};end`;
+document.addEventListener('click', e => {
+  const a = e.target.closest('a[data-pn]'); if (!a || a.closest('.plogos')) return;
+  const it = item(a.dataset.pi); if (!it) return;
+  const k = appKey(a.dataset.pn), A = APPS[k], url = provUrl({n:a.dataset.pn, url:a.dataset.pu || null}, it);
+  a.href = url;                                           // die genaue Adresse kam evtl. erst nach dem Zeichnen
+  if (A?.home === url) toast(`Dort nach „${it.t}“ suchen`);
+  if (ANDROID && A?.app){ e.preventDefault(); location.href = androidLink(url, A.app) }
+});
 /* Keine Anbieter-Daten (z. B. am Handy ohne TMDB-Schlüssel) → wenigstens direkt bei JustWatch nachsehen */
 const provFallback = it => `<a class="pl jwgo" href="${esc(jwSearch(it))}" target="_blank" rel="noopener"><em>Wo läuft „${esc(it.t)}“? Bei JustWatch ansehen</em><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a>`;
-const provHTML = d => {
+const provHTML = (d, it) => {
   if (d?.provs){
     if (!d.provs.length) return '<p class="pnone">Gerade bei keinem Streaming-Dienst in Deutschland.</p>';
     const grp = {abo:'Im Abo', gratis:'Gratis', leihen:'Leihen', kaufen:'Kaufen'};
-    return `<div class="provs">${Object.keys(grp).map(t => { const l = d.provs.filter(p => p.t === t); return l.length ? `<div class="pg"><small>${grp[t]}</small><div>${l.slice(0,8).map(p => `<${p.url ? `a href="${esc(p.url)}" target="_blank" rel="noopener"` : 'span'} class="pl ${S.profile.subs.includes(provId(p.n))?'mine':''}" title="${esc(p.n)} öffnen">${p.logo ? `<img src="${esc(p.logo)}" alt="" loading="lazy">` : ''}<em>${esc(p.n)}</em>${p.url ? '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>' : ''}</${p.url ? 'a' : 'span'}>`).join('')}</div></div>` : '' }).join('')}<p class="jwc">Streaming-Daten: JustWatch · Tippen öffnet den Anbieter</p></div>`;
+    return `<div class="provs">${Object.keys(grp).map(t => { const l = d.provs.filter(p => p.t === t); return l.length ? `<div class="pg"><small>${grp[t]}</small><div>${l.slice(0,8).map(p => `<a ${provA(p, it)} class="pl ${S.profile.subs.includes(provId(p.n))?'mine':''}" title="${esc(p.n)} öffnen">${p.logo ? `<img src="${esc(p.logo)}" alt="" loading="lazy">` : ''}<em>${esc(p.n)}</em><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a>`).join('')}</div></div>` : '' }).join('')}<p class="jwc">Streaming-Daten: JustWatch · Tippen öffnet den Anbieter</p></div>`;
   }
   return !d?.prov?.length ? '' : `<div class="prov">${d.prov.slice(0,6).map(n => `<span class="${S.profile.subs.includes(provId(n))?'mine':''}">${esc(n)}</span>`).join('')}</div>`;
 };
@@ -617,7 +678,7 @@ function provLogos(d, it){
   if (!l.length) l = P.filter(p => p.t === 'kaufen');
   const seen = new Set();
   l = [...l].filter(p => p.logo).sort((a,b) => mine(b) - mine(a)).filter(p => { const k = provId(p.n) || p.n.replace(/ (Kids|Amazon Channel|Standard with Ads)$/i, ''); if (seen.has(k)) return false; seen.add(k); return true }).slice(0, 3);
-  return l.map(p => `<a class="plg ${mine(p) ? 'mine' : ''} ${paid ? 'paid' : ''}" href="${esc(p.url || jwSearch(it))}" target="_blank" rel="noopener" title="${esc(p.n)}${paid ? ' (leihen/kaufen)' : ''}" data-prov><img src="${esc(p.logo)}" alt="${esc(p.n)}"></a>`).join('');
+  return l.map(p => `<a class="plg ${mine(p) ? 'mine' : ''} ${paid ? 'paid' : ''}" ${provA(p, it)} title="${esc(p.n)}${paid ? ' (leihen/kaufen)' : ''}" data-prov><img src="${esc(p.logo)}" alt="${esc(p.n)}"></a>`).join('');
 }
 const PTYPE = {abo:'Im Abo', gratis:'Gratis', leihen:'Leihen', kaufen:'Kaufen'};
 document.addEventListener('click', e => {
@@ -640,13 +701,14 @@ function provSheet(it, pick){
     if (p.ts.includes('abo')) return mine(p) ? ['free', 'Ohne Aufpreis'] : ['sub', 'Abo nötig'];
     return ['pay', p.ts.map(t => ({leihen:'Leihen', kaufen:'Kaufen'})[t]).join(' oder ')];
   };
-  const row = p => { const [c, l] = cost(p); return `<a class="pvr ${mine(p) ? 'my' : ''} ${pick && pick.startsWith(p.n) ? 'pk' : ''}" href="${esc(p.url || jwSearch(it))}" target="_blank" rel="noopener" data-go><img src="${esc(p.logo)}" alt=""><span class="pvt"><b>${esc(p.n)}</b><i class="pc ${c}">${l}</i></span><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></a>` };
+  const row = p => { const [c, l] = cost(p); return `<a class="pvr ${mine(p) ? 'my' : ''} ${pick && pick.startsWith(p.n) ? 'pk' : ''}" ${provA(p, it)} data-go><img src="${esc(p.logo)}" alt=""><span class="pvt"><b>${esc(p.n)}</b><i class="pc ${c}">${l}</i></span><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></a>` };
+  titleIds(it);                                            // genaue Titel-Seiten schon mal holen, bis getippt wird
   openFloat({title:`Wo läuft „${it.t}“?`, search:false, render: () =>
     (my.length ? `<h5 class="gsec">Deine Dienste</h5><div class="pvl myl">${my.map(row).join('')}</div>` : '')
     + (rest.length ? `<h5 class="gsec">${my.length ? 'Woanders' : 'Hier läuft’s'}</h5><div class="pvl">${rest.map(row).join('')}</div>` : '')
     + (!all.length ? '<p class="hint">Gerade keine Anbieter bekannt.</p>' : '')
     + `<a class="pvjw" href="${esc(jwSearch(it))}" target="_blank" rel="noopener" data-go>Alle Anbieter & Preise bei JustWatch<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></a>`
-    + (!S.profile.subs.length && all.length ? '<p class="pvtip">Tipp: Im Profil unter „+ Abo“ deine Dienste wählen, dann stehen sie hier oben.</p>' : ''),
+    + (!S.profile.subs.length && all.length ? '<p class="pvtip">Tipp: Im Profil über das Plus neben deinem Bild deine Dienste wählen, dann stehen sie hier oben.</p>' : ''),
     pick(){}});
 }
 document.addEventListener('click', e => { if (e.target.closest('#flt a[data-go]')) setTimeout(closeFloat, 150) });
@@ -1034,10 +1096,27 @@ const shownDays = (it, kind) => { const m = S.shown[kind], t = Math.max(m[it.id]
 /* Schon bewertet – auch wenn derselbe Film unter anderer Kennung (andere Quelle) im Pool steckt */
 function ratedKeys(){
   const ks = new Set();
-  for (const id of [...Object.keys(S.r), ...Object.keys(S.likes || {}).filter(liked)]){ const i = item(id); if (!i || !i.y) continue; for (const n of new Set([norm(i.o || i.t), norm(i.t)])) for (const y of [i.y - 1, i.y, i.y + 1]) ks.add(i.k + '|' + n + '|' + y) }
+  for (const id of [...Object.keys(S.r), ...Object.keys(S.likes || {}).filter(liked)]){ const i = item(id); if (!i) continue; const no = tmdbNo(i); if (no) ks.add('#' + i.k + no); if (!i.y) continue; for (const n of new Set([norm(i.o || i.t), norm(i.t)])) for (const y of [i.y - 1, i.y, i.y + 1]) ks.add(i.k + '|' + n + '|' + y) }
   return ks;
 }
-const isRatedDup = (it, ks) => it.y && (ks.has(it.k + '|' + norm(it.o || it.t) + '|' + it.y) || ks.has(it.k + '|' + norm(it.t) + '|' + it.y));
+const isRatedDup = (it, ks) => ks.has('#' + it.k + tmdbNo(it)) || !!it.y && (ks.has(it.k + '|' + norm(it.o || it.t) + '|' + it.y) || ks.has(it.k + '|' + norm(it.t) + '|' + it.y));
+/* TMDB-Nummern für alles Bewertete und den ganzen Vorrat: So wird ein Film auch dann wiedererkannt,
+   wenn er in einer anderen Quelle anders heißt oder ein anderes Jahr hat. Wird nur einmal pro Titel geholt. */
+async function loadTmdbNos(){
+  Object.assign(TNO, await idb.get('tmno') || {});
+  const want = [...new Set([...Object.keys(S.r), ...Object.keys(S.likes || {}), ...POOL.keys()])].filter(id => /^wd:Q\d+$/.test(id) && !(id in TNO) && item(id));
+  try{
+    for (let i = 0; i < want.length; i += 500){
+      const part = want.slice(i, i + 500);
+      const rows = await sparqlPost(`SELECT ?i ?m ?t WHERE { VALUES ?i { ${part.join(' ')} } OPTIONAL { ?i wdt:P4947 ?m } OPTIONAL { ?i wdt:P4983 ?t } }`);
+      part.forEach(id => TNO[id] = 0);
+      for (const b of rows){ const id = 'wd:' + b.i.value.split('/').pop(), v = item(id)?.k === 'tv' ? b.t : b.m; if (v && !TNO[id]) TNO[id] = +v.value }
+    }
+  }catch{ /* offline – der Rest kommt beim nächsten Start */ }
+  idb.set('tmno', {...TNO});
+  cleanDeck(true);
+  if (fyPurge() && cur === 'fuerdich' && !fyBusy) renderFY(true);
+}
 /* Karten, die nicht mehr passen, aus dem vorgeladenen Stapel nehmen: schon bewertet (auch unter anderer Kennung)
    oder Fortsetzung von etwas, das man nicht gesehen hat. keepFront: die sichtbare Karte nicht unter dem Finger wegziehen */
 function cleanDeck(keepFront){
@@ -1171,7 +1250,6 @@ function updateCount(){
   const n = Object.keys(S.r).length, w = Object.values(S.r).filter(r => WATCH(r.s)).length;
   $('#undo').disabled = !history.length;
   const u = $('#unlock'), done = w >= UNLOCK;
-  if (done && u.dataset.open && cur === 'entdecken') toast('„Für dich“ ist jetzt bereit 🍿');
   if (done) delete u.dataset.open; else u.dataset.open = '1';
   u.classList.toggle('done', done); u.hidden = done;
   u.querySelector('i').style.width = Math.min(100, w/UNLOCK*100) + '%';
@@ -1453,10 +1531,11 @@ const fyFree = id => !st(id) && !liked(id);   // „Für dich“ zeigt nur, was 
 /* keepN: so viele Karten vorne bleiben stehen (die hat man schon gesehen), der Rest wird neu gemischt */
 function buildRecs(keepN = 0){
   const T = taste(), LT = loveTaste();
-  const keep = recs.slice(0, keepN), have = new Set(keep.map(r => r.it.id));
+  const ks = ratedKeys(), front = recs.slice(0, keepN), have = new Set(front.map(r => r.it.id));
+  const keep = front.filter((r, i) => i <= fyIdx || (fyFree(r.it.id) && !isRatedDup(r.it, ks)));   // auch vorgeladene Karten nochmal prüfen
   const watched = Object.entries(S.r).filter(([,r]) => r.s==='seen'||r.s==='loved').map(([id,r]) => ({it:item(id), s:r.s})).filter(x => x.it);
   const pool = new Map([...CATALOG, ...POOL.values(), ...Object.values(S.items)].map(i => [i.id, i]));
-  const out = [], ks = ratedKeys(), inDeck = new Set(deckList.map(x => x.id)), P = peopleTaste();
+  const out = [], inDeck = new Set(deckList.map(x => x.id)), P = peopleTaste();
   REC = {P, T, LT, watched};
   if (Object.keys(P.pc).some(k => P.pc[k].length >= 2 && !(k.slice(1) in PNAME))) namePeopleSoon();
   for (const it of pool.values()){
@@ -1518,6 +1597,19 @@ function buildRecs(keepN = 0){
   fyRest = mixed.concat(wait);
   recs = keep.concat(fyRest.splice(0, 25));
   dirty = false;
+}
+/* Bewertungen kamen von woanders (Login, anderes Gerät)? Dann alles Bekannte aus dem fertigen Feed werfen – auch die sichtbare Karte.
+   Was man gerade eben hier selbst angetippt hat, bleibt stehen. */
+const BOOT = Date.now();
+function fyPurge(){
+  const ks = ratedKeys();
+  const ok = r => { const id = r.it.id, x = S.r[id], l = S.likes?.[id] || 0;
+    return x ? Date.now() - (x.at || 0) < 2000 : l > 0 ? l > BOOT : !isRatedDup(r.it, ks) };
+  let n = 0;
+  const cut = (list, idx) => { const l = list.filter(ok); n += list.length - l.length; return [l, list.slice(0, idx).filter(ok).length] };
+  [recs, fyIdx] = cut(recs, fyIdx); fyRest = cut(fyRest, 0)[0];
+  for (const o of Object.values(FYS)){ [o.recs, o.idx] = cut(o.recs || [], o.idx || 0); o.rest = cut(o.rest || [], 0)[0] }
+  return n;
 }
 /* Unendlich weiter: hinten neue Karten anhängen */
 function fyMore(){
@@ -1848,7 +1940,6 @@ function shRate(){
 /* Bei „Für dich“ als geschaut bewertet → kurz bestätigen und zum nächsten Titel */
 function fyRated(it, s, card){
   card.classList.add('gone-seen'); dirty = true;
-  toast(`„${it.t}“ gespeichert: ${LABEL[s]}`);
   setTimeout(() => { if (+card.dataset.i === fyIdx && !fyGo(1)) renderFY(true); afterRate(it, s) }, 320);
 }
 shBox.addEventListener('click', e => {
@@ -1920,7 +2011,7 @@ function resRow(it){
   const s = st(it.id);
   return `<div class="res" data-id="${esc(it.id)}">${posterSlot(it,'th')}
     <div class="rt" data-open><b>${esc(it.t)}</b><small>${esc(it.y||'')} · ${typeName(it)}${it.a?.length?' · '+esc(it.a.slice(0,2).join(', ')):''}</small></div>
-    ${s && LABEL[s] ? `<span class="rbadge s-${s}" title="${LABEL[s]}">${ICON[s]}</span>` : `<div class="qb">${RATE4.map(k => `<button class="q-${k} ${s===k?'on':''}" data-s="${k}" aria-label="${LABEL[k]}" title="${LABEL[k]}">${ICON[k]}</button>`).join('')}</div>`}</div>`;
+    ${s && LABEL[s] ? `<span class="rbadge s-${s}" title="${LABEL[s]}">${ICON[s]}</span>` : ''}${liked(it.id) ? `<span class="rbadge s-later" title="Auf deiner Watchlist">${ICON.like}</span>` : ''}<svg class="rgo" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></div>`;
 }
 /* ---------- Filter ---------- */
 /* Jedes Genre hat seine Farbe (Tags, Auswahl, Liste) */
@@ -2238,12 +2329,7 @@ function renderSearchHome(){
 $('#results').addEventListener('click', e => {
   const row = e.target.closest('.res'); if (!row) return;
   const it = item(row.dataset.id);
-  const b = e.target.closest('.qb button');
-  if (!b) return openDetail(it, null, true, WATCH(st(it.id)));       // schwebendes Fenster, bei Bewertetem gleich zum Ändern
-  const now = st(it.id) === b.dataset.s ? null : b.dataset.s;
-  setStatus(it, now);
-  row.querySelectorAll('.qb button').forEach(x => x.classList.toggle('on', x.dataset.s === now));
-  if (now) { burst(b, now); afterRate(it, now) }
+  openDetail(it, null, true);                          // bewertet und gemerkt wird erst im Fenster
 });
 
 /* ---------- Detail ---------- */
@@ -2251,17 +2337,28 @@ const SICON = k => ICON[k];
 const castHTML = c => `<div><i data-actor="${esc(c.n)}" ${c.img ? `style="background-image:url('${esc(c.img)}')" class="ph-on"` : `style="background-color:hsl(${hue(c.n)} 35% 28%)"`}>${c.img ? '' : esc(c.n.split(/\s+/).map(w => w[0]).slice(0, 2).join(''))}</i><span>${esc(c.n)}</span>${c.r ? `<small>${esc(c.r)}</small>` : ''}</div>`;
 let detIt = null, detFrom = null;
 /* pop = schwebendes Fenster (bei „Für dich“) statt ganzer Seite */
-async function openDetail(it, from, pop, editNow){
+let detRate = null;                             // offen, solange die Bewertungs-Auswahl aufgeklappt ist: klappt sie wieder zu
+async function openDetail(it, from, pop){
   if (!it) return;
   detIt = it; detFrom = from && from.isConnected ? from : null;
-  let edit = !!editNow, full = false, dd = null, castShown = 20, castX = 0, castBusy = false;
+  detRate = null;
+  let rateOpen = false, full = false, dd = null, castShown = 20, castX = 0, castBusy = false;
+  /* Überall gleich: goldener Knopf „Bewerten“ + Watchlist. Nur beim Bewerten neuer Filme stehen die Stufen (mit „Nicht gesehen“) direkt da. */
+  const STAR = '<svg viewBox="0 0 24 24"><path d="m12 2.8 2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/></svg>';
+  const statusHTML = () => {
+    const s = st(it.id), seen = WATCH(s);
+    const row = (opts, cls) => `<div class="drate ${cls}">${opts.map(k => `<button class="r-${k} ${s===k?'on':''}" data-s="${k}">${SICON(k)}<small>${LABEL[k]}</small></button>`).join('')}</div>`;
+    if (cur === 'entdecken' && !s) return row(['notseen', ...RATE4], '');
+    if (rateOpen) return row(RATE4, 'gold') + (seen ? '<button class="lnk dclr" data-s="">Bewertung entfernen</button>' : '');
+    if (seen) return `<div class="dstat"><span class="spill s-${s}">${SICON(s)}${LABEL[s]}</span><button class="chg" data-rateopen>Ändern</button></div>`;
+    return `<div class="dwl"><button class="dgold" data-rateopen>${STAR}Bewerten</button>${liked(it.id)
+      ? '<button class="dunwl" data-unwl><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>Aus Watchlist entfernen</button>'
+      : `<button class="dunwl add" data-addwl>${ICON.like}Zur Watchlist</button>`}</div>`;
+  };
+  const setRate = on => { rateOpen = on; detRate = on ? () => setRate(false) : null; drawStatus() };
+  const drawStatus = () => { const b = box.querySelector('.dst'); b.innerHTML = statusHTML(); b.firstElementChild.animate([{opacity:0, transform:'translateY(10px) scale(.96)'}, {opacity:1, transform:'none'}], {duration:260, easing:'cubic-bezier(.2,.9,.3,1.1)'}) };
   const draw = () => {
-    const s = st(it.id), d = dd;
-    const opts = ['notseen', ...RATE4];
-    const rateRow = `<div class="drate">${opts.map(k => `<button class="r-${k} ${s===k?'on':''}" data-s="${k}">${SICON(k)}<small>${LABEL[k]}</small></button>`).join('')}</div>`;
-    const status = s && !edit
-      ? `<div class="dstat"><span class="spill s-${s}">${SICON(s)}${LABEL[s]}</span><button class="chg" data-edit>Ändern</button></div>`
-      : rateRow + (s ? `<button class="lnk dclr" data-s="">Bewertung entfernen</button>` : '');
+    const d = dd;
     const ms = it.f ? members(it).filter(m => m.id !== it.id).sort((x,y) => (x.n||99)-(y.n||99) || (x.y||0)-(y.y||0)).slice(0, 12) : [];
     const castL = d?.castFull?.length ? d.castFull : (it.a || []).map(n => ({n}));
     const castN = Math.max(castL.length, d?.castN || 0);
@@ -2272,7 +2369,7 @@ async function openDetail(it, from, pop, editNow){
         <div class="dhtxt">
           <div class="dkick">${isNew(it)?'<span class="tag neu">Neu</span>':''}${esc(typeName(it))} · ${esc(it.y||'')}${(it.g||[]).length ? ' · ' + it.g.slice(0,2).map(esc).join(', ') : ''}</div>
           <h3 id="dett">${esc(it.t)}</h3>
-          ${status}
+          <div class="dst">${statusHTML()}</div>
         </div>
       </div>
       <div class="dmid">
@@ -2281,13 +2378,18 @@ async function openDetail(it, from, pop, editNow){
         ${ms.length ? `<h4>Aus der Reihe</h4><div class="drow">${ms.map(m => `<button class="dri" data-open="${esc(m.id)}">${posterSlot(m,'th')}<span>${esc(m.t)}</span>${st(m.id) ? `<em class="gs s-${st(m.id)}">${SICON(st(m.id))}</em>` : ''}</button>`).join('')}</div>` : ''}
         <h4>Infos</h4>
         <div class="dfacts">${facts.map(([k,v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('')}</div>
-        ${d ? `<h4>Streaming</h4>${provHTML(d) || provFallback(it)}` : ''}
+        ${d ? `<h4>Streaming</h4>${provHTML(d, it) || provFallback(it)}` : ''}
       </div>`;
   };
   const box = $('#detc');
-  const paint = () => {
-    box.innerHTML = draw(); fillPosters(box); fillActors(box); setupHero(box);
-    poster(it).then(u => { const bg = box.querySelector('[data-bg]'); if (u && bg) bg.style.backgroundImage = `url("${u}")` });
+  const paint = () => { box.innerHTML = draw(); fillPosters(box); setupHero(box); syncMid() };
+  /* Nachgeladenes nur unten einsetzen – das große Poster bleibt unberührt stehen */
+  const paintMid = () => {
+    const t = document.createElement('template'); t.innerHTML = draw();
+    box.querySelector('.dmid').replaceWith(t.content.querySelector('.dmid')); fillPosters(box.querySelector('.dmid')); syncMid();
+  };
+  const syncMid = () => {
+    fillActors(box);
     const pl = box.querySelector('[data-plot]');
     if (pl && !full && pl.scrollHeight <= pl.clientHeight + 2) pl.classList.add('short');
     const cb = box.querySelector('.dcast');
@@ -2307,7 +2409,9 @@ async function openDetail(it, from, pop, editNow){
   };
   box.onclick = e => {
     if (e.target.closest('[data-close]')) return closeDetail();
-    if (e.target.closest('[data-edit]')){ edit = true; return paint() }
+    if (e.target.closest('[data-rateopen]')) return setRate(true);
+    if (e.target.closest('[data-addwl]')){ setLike(it, true); drawStatus(); return likeChanged(it) }
+    if (e.target.closest('[data-unwl]')) return askUnlike(it, () => { if (cur === 'profil' && detIt === it) closeDetail(); else if (detIt === it) drawStatus() });
     if (e.target.closest('[data-castnext]')){ const c = box.querySelector('.dcast'); return c.scrollBy({left:c.clientWidth * .8, behavior:'smooth'}) }
     if (e.target.closest('a[href]')) return;
     const o = e.target.closest('[data-open]'); if (o) return openDetail(item(o.dataset.open), null, pop);
@@ -2326,23 +2430,119 @@ async function openDetail(it, from, pop, editNow){
   paint();
   const det = $('#det'), dbox = $('#det .dbox');
   dbox.scrollTop = 0;
-  det.hidden = false; det.classList.remove('closing');
+  det.hidden = false; det.classList.remove('closing', 'zoom');
   det.classList.toggle('pop', !!pop);
-  const clip = pop ? null : clipOf(detFrom);
-  det.classList.toggle('grow', !!clip);
-  if (clip){
-    dbox.style.transition = 'none'; dbox.style.clipPath = clip; void dbox.offsetWidth;
-    dbox.style.transition = ''; void dbox.offsetWidth;
-    det.classList.add('on'); dbox.style.clipPath = 'inset(0px 0px 0px 0px round 0px)';
-  } else { void det.offsetWidth; det.classList.add('on') }
+  const grow = pop ? null : zoomDetail(detFrom, true);
+  if (!grow) void det.offsetWidth;
+  det.classList.add('on');
   // Schauspieler, deutscher Plot (und mit TMDB: Anbieter) nachladen
   try{
-    dd = await details(it).catch(() => null);
-    if (detIt === it && $('#det').classList.contains('on')) paint();
+    titleIds(it);
+    [dd] = await Promise.all([details(it).catch(() => null), grow]);      // erst fertig aufziehen, dann neu zeichnen (sonst ruckelt es)
+    if (detIt === it && $('#det').classList.contains('on')) paintMid();
   }catch{}
 }
 /* Großes Poster oben: scharfe Bilder füllen alles, kleine Bilder schweben scharf über einer unscharfen Version
    (statt sie hochzuskalieren und matschig zu machen) */
+/* Watchlist im Fenster geändert → Seite dahinter anpassen (Suche: nur die eine Zeile, nicht neu suchen) */
+function likeChanged(it){
+  if (cur !== 'suche') return refreshView();
+  $$('#results .res').filter(r => r.dataset.id === it.id).forEach(r => { r.outerHTML = resRow(it) });
+  fillPosters($('#results'));
+}
+const askUnlike = (it, then) => confirmBox({title:'Bist du sicher?', text:`„${it.t}“ wird aus deiner Watchlist entfernt.`, yes:'Ja, entfernen', no:'Nein', ok(){ setLike(it, false); then?.(); likeChanged(it) }});
+/* ---------- Menü wie bei iOS ----------
+   Geht schon beim Drücken auf. Kurz tippen: bleibt offen. Gedrückt halten, zum Eintrag ziehen und loslassen: wählt ihn direkt. */
+document.querySelector('#app').insertAdjacentHTML('beforeend', '<div id="imenu" class="imenu" hidden><div class="imbox" role="menu"></div></div>');
+let MENU = null, menuHideT = 0;
+function drawMenu(){
+  const l = MENU.items();
+  MENU.list = l;
+  $('#imenu .imbox').innerHTML = l.map((x, i) => x.gap ? '<hr>' : x.head ? `<h6>${esc(x.head)}</h6>`
+    : `<button data-mi="${i}" role="${x.on === undefined ? 'menuitem' : 'menuitemcheckbox'}"${x.on === undefined ? '' : ` aria-checked="${!!x.on}"`} class="${x.danger ? 'bad' : ''}">${x.on === undefined ? '' : '<svg class="ck" viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19.5 7"/></svg>'}<span>${esc(x.label)}</span>${x.hint !== undefined ? `<small>${esc(x.hint)}</small>` : ''}${x.icon ? `<i>${x.icon}</i>` : x.dot ? `<u style="background:${x.dot}"></u>` : x.svg ? `<svg viewBox="0 0 24 24">${x.svg}</svg>` : ''}</button>`).join('');
+}
+function openMenu(anchor, items, cls){
+  if (MENU) closeMenu();
+  const m = $('#imenu'), b = m.firstElementChild, a = $('#app').getBoundingClientRect(), r = anchor.getBoundingClientRect();
+  clearTimeout(menuHideT);
+  MENU = {items, anchor, cls}; m.hidden = false; m.classList.remove('on'); b.style.maxHeight = ''; drawMenu(); b.scrollTop = 0;
+  // unter dem Knopf, bei zu wenig Platz darüber; ausgerichtet an der Seite, auf der der Knopf sitzt
+  const under = a.bottom - r.bottom - 20, over = r.top - a.top - 20, up = b.offsetHeight > under && over > under, right = r.left + r.width / 2 > a.left + a.width / 2;
+  b.style.maxHeight = Math.min(a.height * .62, up ? over : under) + 'px';
+  const x = right ? r.right - a.left - b.offsetWidth : r.left - a.left;
+  b.style.left = Math.max(10, Math.min(a.width - b.offsetWidth - 10, x)) + 'px';
+  b.style.top = (up ? r.top - a.top - b.offsetHeight - 8 : r.bottom - a.top + 8) + 'px';
+  b.style.transformOrigin = `${right ? 'calc(100% - 36px)' : '36px'} ${up ? '100%' : '0'}`;
+  anchor.classList.add(cls || 'mopen'); void b.offsetWidth; m.classList.add('on');
+}
+function closeMenu(){
+  if (!MENU) return; MENU.anchor.classList.remove(MENU.cls || 'mopen'); MENU = null;
+  const m = $('#imenu'); m.classList.remove('on'); menuHideT = setTimeout(() => m.hidden = true, 240);
+}
+function pickMenu(b){
+  const x = MENU?.list[b?.dataset.mi]; if (!x) return;
+  if (!x.keep) closeMenu();
+  x.act();
+  if (x.keep && MENU){ const box = $('#imenu .imbox'), t = box.scrollTop; drawMenu(); box.scrollTop = t }
+}
+const menuAt = e => document.elementFromPoint(e.clientX, e.clientY)?.closest('#imenu [data-mi]') || null;
+/* Finger bleibt nach dem Öffnen liegen und wandert ins Menü */
+function menuDrag(id){
+  let hit = null, moved = false;
+  const mv = e => { if (e.pointerId !== id) return; const n = menuAt(e); if (n) moved = true; if (n !== hit){ hit?.classList.remove('hi'); hit = n; hit?.classList.add('hi') } };
+  const end = e => { if (e.pointerId !== id) return; removeEventListener('pointermove', mv, true); removeEventListener('pointerup', end, true); removeEventListener('pointercancel', end, true);
+    hit?.classList.remove('hi'); if (e.type === 'pointerup' && moved && hit) pickMenu(hit) };
+  addEventListener('pointermove', mv, true); addEventListener('pointerup', end, true); addEventListener('pointercancel', end, true);
+}
+function menuButton(btn, items){
+  btn.addEventListener('pointerdown', e => { if (e.button > 0) return; openMenu(btn, items); menuDrag(e.pointerId) });
+  btn.addEventListener('click', e => { if (!e.detail) openMenu(btn, items) });      // Tastatur
+}
+$('#imenu').addEventListener('pointerdown', e => { if (e.target.id === 'imenu') closeMenu() });
+$('#imenu .imbox').addEventListener('click', e => { const b = e.target.closest('[data-mi]'); if (b) pickMenu(b) });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && MENU){ e.stopImmediatePropagation(); closeMenu() } }, true);
+function longPress(box, sel, items){
+  let t = 0, x = 0, y = 0, eat = false;
+  const stop = () => clearTimeout(t);
+  const go = (el, id) => { stop(); if (MENU) return; const l = items(el); if (!l) return; eat = true; navigator.vibrate?.(12); openMenu(el, () => l, 'mlift'); if (id !== undefined) menuDrag(id) };
+  box.addEventListener('pointerdown', e => { eat = false; stop(); const el = e.target.closest(sel); if (!el || e.button > 0) return; x = e.clientX; y = e.clientY; t = setTimeout(() => go(el, e.pointerId), 430) });
+  box.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 9) stop() });
+  ['pointerup', 'pointercancel', 'scroll'].forEach(n => box.addEventListener(n, stop, {passive:true}));
+  box.addEventListener('contextmenu', e => { const el = e.target.closest(sel); if (!el) return; e.preventDefault(); go(el) });
+  box.addEventListener('click', e => { if (eat && e.detail){ eat = false; e.stopImmediatePropagation(); e.preventDefault() } }, true);
+}
+/* Blätter von unten: am Griff oder Titel nach unten ziehen schließt sie (wie bei iOS), nach oben federt es nur */
+function sheetDrag(box, handle, close){
+  let d = null;
+  box.addEventListener('pointerdown', e => { if (e.button > 0 || !e.target.closest(handle) || e.target.closest('button,a,input')) return; d = {id:e.pointerId, y:e.clientY, dy:0, t:e.timeStamp, ly:e.clientY, v:0}; box.setPointerCapture(e.pointerId); box.style.transition = 'none' });
+  box.addEventListener('pointermove', e => { if (!d || e.pointerId !== d.id) return; const dt = Math.max(1, e.timeStamp - d.t); d.v = d.v * .5 + (e.clientY - d.ly) / dt * .5; d.t = e.timeStamp; d.ly = e.clientY;
+    d.dy = e.clientY - d.y; if (d.dy < 0) d.dy *= .12; box.style.transform = `translateY(${d.dy}px)` });
+  const end = e => { if (!d || e.pointerId !== d.id) return; const g = d; d = null; box.style.transition = '';
+    const out = e.type === 'pointerup' && (g.dy > box.offsetHeight * .3 || (g.dy > 24 && g.v > .5));
+    void box.offsetWidth; box.style.transform = out ? 'translateY(105%)' : ''; if (out){ close(); setTimeout(() => box.style.transform = '', 450) } };
+  box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+}
+/* Kleine Sicherheitsfrage: Nein / Ja */
+document.querySelector('#app').insertAdjacentHTML('beforeend', '<div id="cfm" class="cfm" hidden><div class="cfbox" role="alertdialog" aria-modal="true" aria-labelledby="cft"><h3 id="cft"></h3><p></p><div><button data-c="no"></button><button data-c="yes"></button></div></div></div>');
+let CFM = null;
+function confirmBox(o){
+  const c = $('#cfm'); CFM = o;
+  c.querySelector('h3').textContent = o.title; c.querySelector('p').textContent = o.text;
+  c.querySelector('[data-c=no]').textContent = o.no; c.querySelector('[data-c=yes]').textContent = o.yes;
+  c.hidden = false; void c.offsetWidth; c.classList.add('on'); c.querySelector('[data-c=no]').focus({preventScroll:true});
+}
+function closeConfirm(yes){
+  const o = CFM; if (!o) return; CFM = null;
+  const c = $('#cfm'); c.classList.remove('on'); setTimeout(() => { if (!CFM) c.hidden = true }, 220);
+  if (yes) o.ok();
+}
+$('#cfm').onclick = e => { const b = e.target.closest('[data-c]'); if (b) closeConfirm(b.dataset.c === 'yes'); else if (e.target.id === 'cfm') closeConfirm(false) };
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (CFM){ e.stopImmediatePropagation(); closeConfirm(false) } else if (detRate && detIt){ e.stopImmediatePropagation(); detRate() } }, true);
+/* Bewertungs-Auswahl offen und daneben getippt → nur die Auswahl zuklappen */
+$('#det').addEventListener('click', e => {
+  if (!detRate || !detIt || e.target.closest('.drate,.dclr,[data-close]')) return;
+  e.stopPropagation(); e.preventDefault(); detRate();
+}, true);
 function setupHero(box){
   const hero = box.querySelector('.dhero'), wrap = box.querySelector('.dhimg'); if (!hero || !wrap) return;
   const go = () => {
@@ -2385,20 +2585,70 @@ function loadActor(el){
 function fillActors(root){
   root.querySelectorAll('i[data-actor]:not(.ph-on)').forEach(el => actIO ? actIO.observe(el) : loadActor(el));
 }
-/* Ausschnitt der Ursprungs-Karte (für das „Aufziehen“) */
-function clipOf(el){
-  if (!el || !el.isConnected) return null;
-  const a = $('#det').getBoundingClientRect(), r = el.getBoundingClientRect();
-  if (!r.width || r.bottom < a.top || r.top > a.bottom) return null;
-  const rad = parseFloat(getComputedStyle(el).borderRadius) || 16;
-  return `inset(${Math.max(0, r.top - a.top)}px ${Math.max(0, a.right - r.right)}px ${Math.max(0, a.bottom - r.bottom)}px ${Math.max(0, r.left - a.left)}px round ${rad}px)`;
+/* Wie bei TikTok: Das Poster wächst aus seiner Kachel, bis es genau dort liegt, wo es auf der Seite steht. Währenddessen schiebt sich
+   der dunkle Verlauf von unten darüber, und Titel, Knöpfe und Beschreibung tauchen nacheinander auf. Beim Schließen dasselbe rückwärts.
+   Poster und Verlauf liegen dabei als Attrappe HINTER der Seite – am Ende wird unsichtbar auf die echte Seite gewechselt. */
+let zoomA = null;
+function zoomDetail(el, open, dy = 0){
+  if (!el?.isConnected) return null;
+  const det = $('#det'), box = $('#det .dbox'), hero = box.querySelector('.dhero');
+  const a = det.getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (!hero || !r.width || !a.width || r.bottom < a.top || r.top > a.bottom) return null;
+  zoomA?.stop();
+  // Endgröße = so, wie object-fit:cover das Poster oben auf der Seite zeigt (Ausschnitt 18 % von oben)
+  const W = hero.clientWidth, H = hero.clientHeight, k = Math.max(W / r.width, H / r.height), w = r.width * k, h = r.height * k;
+  const ox = (W - w) / 2, oy = (H - h) * .18, pic = el.querySelector('img') || el, rad = parseFloat(getComputedStyle(pic).borderRadius) || parseFloat(getComputedStyle(el).borderRadius) || 0;
+  const g = document.createElement('div'); g.className = 'dghost'; g.style.width = w + 'px'; g.style.height = h + 'px';
+  const ti = el.querySelector('img'), hi = hero.querySelector('.dhimg img'), src = (!open && hi?.complete && hi.naturalWidth && hi.src) || ti?.currentSrc || ti?.src;
+  if (src) g.style.backgroundImage = `url("${src}")`;
+  else { const c = el.firstElementChild?.cloneNode(true); if (c) g.append(c) }
+  const fd = document.createElement('div'); fd.className = 'dfade'; fd.innerHTML = '<i></i><b></b>'; fd.style.setProperty('--hh', H + 'px');
+  const [top, sheet] = fd.children, A = a.height, off = open ? 0 : dy - Math.min(box.scrollTop, H * .5);
+  det.prepend(g, fd);
+  const small = {transform:`translate(${r.left - a.left}px,${r.top - a.top}px) scale(${1 / k})`, clipPath:`inset(0px 0px 0px 0px round ${rad * k}px)`};
+  const big = {transform:`translate(${ox}px,${oy + off}px) scale(1)`, clipPath:`inset(0px ${-ox}px 0px ${-ox}px round 0px)`};
+  const T = open ? 440 : 340, ease = open ? 'cubic-bezier(.25,.8,.25,1)' : 'cubic-bezier(.4,.05,.2,1)', dim = c => ({backgroundColor:`rgba(15,13,14,${c})`});
+  det.classList.add('zoom'); det.classList.toggle('zin', open); det.classList.toggle('zout', !open);
+  el.style.visibility = 'hidden';
+  const an = [g.animate(open ? [small, big] : [big, small], {duration:T, easing:ease, fill:'both'}),
+    det.animate(open ? [dim(0), dim(1)] : [dim(1), dim(0)], {duration:T, easing:'ease-out', fill:'both'}),
+    sheet.animate(open ? [{transform:`translateY(${A - H * .42}px)`}, {transform:'none'}] : [{transform:`translateY(${off}px)`}, {transform:`translateY(${A - H * .42}px)`}], open ? {duration:680, delay:120, easing:'cubic-bezier(.22,.75,.25,1)', fill:'both'} : {duration:260, easing:'cubic-bezier(.4,0,.7,.6)', fill:'both'}),
+    top.animate(open ? [{opacity:0}, {opacity:1}] : [{opacity:1}, {opacity:0}], {duration:open ? 600 : 200, fill:'both'})];
+  // Inhalt taucht von oben nach unten auf, während der Verlauf hochkommt
+  if (open){
+    const parts = [...box.querySelectorAll('.dkick,#dett,.dst'), box.querySelector('.dmid')].filter(Boolean);
+    parts.forEach((x, i) => an.push(x.animate([{opacity:0, transform:'translateY(26px)'}, {opacity:1, transform:'none'}], {duration:520, delay:300 + i * 75, easing:'cubic-bezier(.22,.75,.25,1)', fill:'backwards'})));
+    const x = box.querySelector('.dx'); if (x) an.push(x.animate([{opacity:0}, {opacity:1}], {duration:350, delay:350, fill:'backwards'}));
+  }
+  const me = zoomA = {stop(){ if (zoomA !== me) return; zoomA = null; an.forEach(x => x.cancel()); g.remove(); fd.remove(); el.style.visibility = ''; det.classList.remove('zin', 'zout') }};
+  const wait = ms => new Promise(f => setTimeout(f, ms));
+  // Zeitgeber als Netz: Im Hintergrund-Tab laufen Animationen nicht zu Ende
+  if (!open) return Promise.race([an[0].finished.catch(() => {}), wait(T + 150)]).then(() => me);
+  return (async () => {
+    // scharfes Bild weich über die Attrappe blenden, sobald es da ist – so gibt es am Ende keinen Sprung
+    const im = hero.querySelector('.dhimg img'), sharp = im ? Promise.race([im.decode().catch(() => {}), wait(2200)]) : null;
+    await Promise.all([wait(1060), sharp]);
+    if (zoomA !== me) return;
+    if (im?.naturalWidth){
+      const n = document.createElement('div'); n.className = 'dsharp'; n.style.backgroundImage = `url("${im.currentSrc || im.src}")`; g.append(n);
+      n.animate([{opacity:0}, {opacity:1}], {duration:200, fill:'both'}); await wait(230);
+    }
+    me.stop();
+  })();
 }
-function closeDetail(){
-  detIt = null;
-  const d = $('#det'), dbox = $('#det .dbox');
+function closeDetail(dy = 0){
+  if (!detIt) return;
+  const d = $('#det'), id = detIt.id, pop = d.classList.contains('pop'); let el = detFrom;
+  detIt = null; detRate = null;
+  // Liste inzwischen neu gezeichnet? Dann in die neue Kachel desselben Films zurück
+  if (el && !el.isConnected) el = [...$$('#lpanel.on .gi'), ...$$('#list .gi')].find(x => x.dataset.id === id);
+  const back = !pop && el && zoomDetail(el, false, +dy || 0);
+  const done = () => { d.hidden = true; d.classList.remove('on', 'closing', 'pop', 'zoom', 'zin', 'zout') };
+  if (back) return back.then(me => { if (!detIt) done(); me.stop() });
+  zoomA?.stop(); d.classList.remove('zoom');
   d.classList.add('closing');
   d.classList.remove('on');
-  setTimeout(() => { if (!detIt){ d.hidden = true; d.classList.remove('grow','closing','pop'); dbox.style.clipPath = ''; dbox.style.transform = '' } }, 360);
+  setTimeout(() => { if (!detIt) done() }, 360);
 }
 $('#det').addEventListener('click', e => { if (e.target.id === 'det') closeDetail() });
 /* Nach unten ziehen zum Schließen (wie iOS) */
@@ -2406,7 +2656,7 @@ $('#det').addEventListener('click', e => { if (e.target.id === 'det') closeDetai
   const box = $('#det .dbox'); let y0 = null, dy = 0;
   box.addEventListener('pointerdown', e => { if (box.scrollTop > 0 || e.target.closest('button,a')) return; y0 = e.clientY; dy = 0 });
   box.addEventListener('pointermove', e => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); if (dy > 4){ box.style.transition = 'none'; box.style.transform = `translateY(${dy}px)` } });
-  const up = () => { if (y0 === null) return; y0 = null; box.style.transition = ''; box.style.transform = ''; if (dy > 110) closeDetail() };
+  const up = () => { if (y0 === null) return; y0 = null; box.style.transition = ''; box.style.transform = ''; if (dy > 110) closeDetail(dy) };
   box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
 }
 function openSheet(html){ restoreSet(); $('#sheetc').innerHTML = html; fillPosters($('#sheetc')); $('#sheet').classList.add('on'); $('#scrim').classList.add('on'); $('#sheet').scrollTop = 0 }
@@ -2452,7 +2702,11 @@ function renderProfile(){
 }
 const TABL = {all:'Alle', loved:'Richtig gut', seen:'Gut', okay:'Okay', disliked:'Schlecht'};
 /* Die Liste = alles, was man geschaut hat. Im Panel lässt sie sich nach Gefeiert / Nicht gefeiert filtern. */
-const tabCount = k => Object.values(S.r).filter(r => k === 'all' ? WATCH(r.s) : r.s === k).length;
+const tabCount = k => Object.entries(S.r).filter(([id, r]) => (k === 'all' ? WATCH(r.s) : r.s === k) && item(id) && kindOk(item(id))).length;
+/* Alle | Filme | Serien und Sortierung – gilt in Liste, 🔥 und Watchlist */
+let listK = '', listSort = '';
+const kindOk = it => !listK || (it.k === 'tv' ? 'tv' : 'movie') === listK;
+const LSORT = {'':'Zuletzt hinzugefügt', new:'Neueste zuerst', old:'Älteste zuerst'};
 const listIds = (tab, q) => Object.entries(S.r).filter(([,r]) => tab === 'later' ? r.s === 'later' : tab === 'all' ? WATCH(r.s) : r.s === tab).sort((a,b) => b[1].at - a[1].at).map(([id]) => item(id)).filter(Boolean)
   .filter(it => !q || norm(it.t).includes(q) || norm(it.o).includes(q) || (it.f && norm(frName(it)).includes(q)));
 const tileHTML = (it, badge) => { const s = st(it.id); return `<div class="gi" data-id="${esc(it.id)}">${posterSlot(it,'gimg')}${badge && (s === 'loved' || s === 'disliked' || s === 'okay') ? `<i class="gs s-${s}">${SICON(s)}</i>` : ''}</div>` };
@@ -2470,33 +2724,36 @@ function renderList(){
 }
 function renderPanel(){
   const q = norm($('#lq').value);
-  const fe = {loved:'🔥', seen:'👍', okay:'😐', disliked:'💩'};
-  const gN = listG.size, gLab = gN === 1 ? [...listG][0] : gN ? gN + ' Genres' : 'Genre';
-  $('#ltabs2').className = 'lfilt' + (fOpen ? ' open' : '') + (listTab !== 'all' || gN ? ' fon' : '');
-  $('#ltabs2').innerHTML = `<button class="fbtn2" data-f="toggle"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Filter</span>${listTab !== 'all' ? `<em>${fe[listTab]}</em>` : ''}${gN ? `<em class="gem">${esc(gLab)}</em>` : ''}</button>`
-    + `<div class="fopts">${Object.keys(fe).map(k => `<button data-l="${k}" class="${k === listTab ? 'on' : ''}" aria-label="${TABL[k]}">${fe[k]}<small>${tabCount(k) || ''}</small></button>`).join('')}<button data-l="genre" class="fgbtn ${gN ? 'on' : ''} ${gOpen ? 'open' : ''}" aria-label="Genre wählen">${esc(gLab)}<svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button></div>`;
-  const all = panelMode ? likedIds().filter(it => !q || norm(it.t).includes(q) || norm(it.o).includes(q)) : listIds(listTab, q);
-  // Genre-Auswahl (unter „Filter → Genre“): alle Genres, Treffer-Zahl aus dieser Liste, mehrere wählbar
-  const gn = {}; all.forEach(it => (it.g||[]).forEach(g => gn[g] = (gn[g]||0) + 1));
-  const gl = [...new Set([...GENRES, ...Object.keys(gn)])].filter(g => gn[g] || listG.has(g));
-  $('#lgen').classList.toggle('on', gOpen);
-  $('#lgen').innerHTML = gOpen ? `<div class="lgh"><b>Genres</b>${gN ? '<button data-g="*">Zurücksetzen</button>' : ''}</div><div class="lgc">${gl.map(g => `<button class="${listG.has(g) ? 'on' : ''}" data-g="${esc(g)}" style="--gc:${gCol(g)}">${esc(g)}<small>${gn[g] || 0}</small></button>`).join('')}</div>` : '';
+  const gN = listG.size, gLab = gN === 1 ? [...listG][0] : gN + ' Genres';
+  const every = panelMode ? likedIds().filter(it => !q || norm(it.t).includes(q) || norm(it.o).includes(q)) : listIds(listTab, q);
+  // Eine Zeile: Filter · Filme | Serien · Sortieren
+  const fl = [listTab !== panelBase ? FEMO[listTab] : '', gN ? gLab : ''].filter(Boolean).join(' '), F2 = $('#lkind .fbtn2'), L = $('#lkind .lks'), so = $('#lkind .lsort');
+  F2.classList.toggle('on', !!fl); F2.querySelector('span').textContent = fl || 'Filter'; F2.setAttribute('aria-label', 'Filter' + (fl ? ': ' + fl : ''));
+  L.dataset.on = listK; L.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.k === listK); b.setAttribute('aria-pressed', b.dataset.k === listK) });
+  so.classList.toggle('on', !!listSort); so.setAttribute('aria-label', 'Sortieren: ' + LSORT[listSort]);
+  const all = every.filter(kindOk);
+  if (listSort) all.sort((a, b) => listSort === 'new' ? (b.y || 0) - (a.y || 0) : (a.y || 9999) - (b.y || 9999));
+  lgCount = {}; all.forEach(it => (it.g||[]).forEach(g => lgCount[g] = (lgCount[g]||0) + 1));
   const ids = gN ? all.filter(it => (it.g||[]).some(g => listG.has(g))) : all;
-  const plus = !panelMode && listTab === 'all' && !q && !gN ? PLUS_TILE : '';
+  const plus = !panelMode && listTab === 'all' && !q && !gN && !listK && !listSort ? PLUS_TILE : '';
   $('#lgrid').innerHTML = `<div class="grid">${ids.length || plus ? plus + ids.map(it => tileHTML(it, listTab === 'all')).join('') : `<p class="hint" style="grid-column:1/-1">${q ? 'Nichts gefunden.' : 'Noch nichts hier.'}</p>`}</div>`;
   fillPosters($('#lgrid'));
 }
-let panelMode = '', fOpen = false, gOpen = false; const listG = new Set();
+let panelMode = '', panelBase = 'all', lgCount = {}; const listG = new Set(), FEMO = {loved:'🔥', seen:'👍', okay:'😐', disliked:'💩'};
+$('#lkind').innerHTML = `<button class="fbtn2" data-f="toggle" aria-haspopup="menu"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Filter</span></button>
+  <div class="lks" data-on=""><i></i><button data-k="movie">Filme</button><button data-k="tv">Serien</button></div>
+  <button class="lsort" data-sort aria-haspopup="menu"><svg viewBox="0 0 24 24"><path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5"/></svg>Sortieren</button>`;
 function openPanel(mode){
   panelMode = mode === 'likes' ? 'likes' : '';
-  listTab = mode === 'loved' ? 'loved' : 'all'; fOpen = false; gOpen = false; listG.clear();
+  listTab = panelBase = mode === 'loved' ? 'loved' : 'all'; closeMenu(); listG.clear(); listK = ''; listSort = '';
   const p = $('#lpanel'); p.hidden = false; p.classList.toggle('wl', !!panelMode);
-  $('#lpanel h3').textContent = panelMode ? 'Watchlist' : listTab === 'loved' ? 'Richtig gut 🔥' : 'Meine Filme';
+  $('#lpanel h3').textContent = panelMode ? 'Watchlist' : listTab === 'loved' ? 'Richtig gut 🔥' : 'Geschaut';
+  $('#lq').placeholder = panelMode ? 'In deiner Watchlist suchen' : 'Titel suchen';
   $('#lq').value = ''; $('#lqw').classList.remove('has');
   renderPanel(); $('#lgrid').scrollTop = 0;
   requestAnimationFrame(() => p.classList.add('on'));
 }
-function closePanel(){ const p = $('#lpanel'); p.classList.remove('on'); setTimeout(() => { if (!p.classList.contains('on')) p.hidden = true }, 300) }
+function closePanel(){ const p = $('#lpanel'); p.classList.remove('on'); setTimeout(() => { if (!p.classList.contains('on')) p.hidden = true }, 440) }
 $('#lmore').onclick = () => openPanel(profTab);
 function setProfTab(t){
   if (t === profTab || !PTABS.includes(t)) return;
@@ -2517,17 +2774,29 @@ $('#ptabs').onclick = e => { const b = e.target.closest('button'); if (b) setPro
   el.addEventListener('click', e => { if (el.dataset.sw){ e.stopImmediatePropagation(); e.preventDefault() } }, true);
 }
 $('#lpclose').onclick = closePanel;
+sheetDrag($('.lpbox'), '.grab,.lphead', closePanel);
+sheetDrag($('#sheet'), '.grab,#sheetc>h3', closeSheet);
+sheetDrag($('.shp'), '.grab,.sht', shClose);
 $('#lpanel').addEventListener('click', e => { if (e.target.id === 'lpanel') closePanel() });
-$('#ltabs2').onclick = e => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.f === 'toggle'){ fOpen = !fOpen; if (!fOpen && gOpen){ gOpen = false; renderPanel() } $('#ltabs2').classList.toggle('open', fOpen); return }
-  if (b.dataset.l === 'genre'){ gOpen = !gOpen; renderPanel(); return }
-  listTab = listTab === b.dataset.l ? 'all' : b.dataset.l;     // nochmal tippen = wieder alle
-  renderPanel(); $('#lgrid').scrollTop = 0;
-};
-$('#lgen').onclick = e => { const b = e.target.closest('button[data-g]'); if (!b) return; const g = b.dataset.g;
-  if (g === '*') listG.clear(); else listG.has(g) ? listG.delete(g) : listG.add(g);
-  renderPanel(); $('#lgrid').scrollTop = 0 };
+const listChanged = () => { renderPanel(); $('#lgrid').scrollTop = 0 };
+$('#lkind .lks').onclick = e => { const b = e.target.closest('button'); if (!b) return; listK = listK === b.dataset.k ? '' : b.dataset.k; listChanged() };   // nochmal tippen = wieder alles
+menuButton($('#lkind .lsort'), () => Object.keys(LSORT).map(k => ({label:LSORT[k], on:k === listSort, act(){ listSort = k; listChanged() }})));
+/* Filter: Bewertung und Genres in einem Menü. Bleibt offen, damit man mehrere Sachen antippen kann */
+menuButton($('#lkind .fbtn2'), () => {
+  const gl = [...new Set([...GENRES, ...Object.keys(lgCount)])].filter(g => lgCount[g] || listG.has(g));
+  return [
+    ...(listTab !== panelBase || listG.size ? [{label:'Filter zurücksetzen', danger:true, act(){ listTab = panelBase; listG.clear(); listChanged() }}, {gap:true}] : []),
+    ...(!panelMode && panelBase === 'all' ? [{head:'Bewertung'}, ...Object.keys(FEMO).map(k => ({label:TABL[k], icon:FEMO[k], hint:tabCount(k), on:listTab === k, keep:true, act(){ listTab = listTab === k ? 'all' : k; listChanged() }})), {gap:true}] : []),
+    {head:'Genre'}, ...gl.map(g => ({label:g, dot:gCol(g), hint:lgCount[g] || 0, on:listG.has(g), keep:true, act(){ listG.has(g) ? listG.delete(g) : listG.add(g); listChanged() }}))];
+});
+/* Lange drücken (oder Rechtsklick) auf einen Film: Kurzmenü wie auf dem iPhone-Homescreen */
+[['#lgrid', '.gi[data-id]'], ['#list', '.gi[data-id]'], ['#results', '.res[data-id]']].forEach(([box, sel]) => longPress($(box), sel, el => {
+  const it = item(el.dataset.id); if (!it) return null;
+  return [{label:'Öffnen', svg:'<path d="M9 4H5a1 1 0 0 0-1 1v4M15 4h4a1 1 0 0 1 1 1v4M9 20H5a1 1 0 0 1-1-1v-4M15 20h4a1 1 0 0 0 1-1v-4"/>', act(){ openDetail(it, box === '#results' ? null : el, box === '#results') }},
+    ...(isWatched(it.id) ? [] : liked(it.id)
+      ? [{gap:true}, {label:'Aus Watchlist entfernen', danger:true, svg:'<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>', act(){ askUnlike(it) }}]
+      : [{label:'Zur Watchlist', svg:'<path d="M6.5 3.5h11a1 1 0 0 1 1 1V21l-6.5-4.2L5.5 21V4.5a1 1 0 0 1 1-1z"/>', act(){ setLike(it, true); likeChanged(it) }}])];
+}));
 $('#lq').addEventListener('input', e => { $('#lqw').classList.toggle('has', !!e.target.value); renderPanel() });
 $('#lqx').onclick = () => { $('#lq').value = ''; $('#lqw').classList.remove('has'); renderPanel(); $('#lq').focus() };
 $('#lgrid').onclick = e => { if (e.target.closest('[data-rate-more]')) return goRate(); const g = e.target.closest('.gi'); if (g) openDetail(item(g.dataset.id), g) };
@@ -2614,7 +2883,7 @@ function openFavPicker(f){
       const it = item(id); if (!it) return;
       if (!CAT.has(id) && !S.items[id]) S.items[id] = slim(it);
       (S.profile[f] ||= []).includes(id) || S.profile[f].push(id);
-      touchP(f); save(); dirty = true; closeFloat(); renderFavRow(f); toast(`„${it.t}“ ist jetzt eine${K.tv ? '' : 'r'} deiner ${K.tv ? 'Lieblingsserien' : 'Lieblingsfilme'}`);
+      touchP(f); save(); dirty = true; closeFloat(); renderFavRow(f);
     }});
 }
 /* Entfernen wie auf dem iPhone-Homescreen: lange drücken → alles wackelt, Minus antippen.
@@ -2664,17 +2933,18 @@ editable($('#genres'), e => {
 }, g => { S.profile.favG = (S.profile.favG || []).filter(x => x !== g); touchP('favG'); save(); dirty = true; renderGenres() });
 
 /* ---------- Streaming-Abos: kleine Rahmen links neben dem Profilbild, ein Anbieter pro Rahmen ---------- */
+const provLogo = x => 'https://image.tmdb.org/t/p/w154' + x.l;
 function renderSubs(){
   const s = S.profile.subs || [];
-  $('#subs').innerHTML = s.map((id, i) => { const x = PROVIDERS.find(p => p.id === id); return x ? `<button class="sframe on" data-i="${i}"><i style="background:${x.c}"></i>${esc(x.n)}</button>` : '' }).join('')
-    + (s.length < SUB_MAX ? `<button class="sframe add" data-i="${s.length}">${PLUS}<span>Abo</span></button>` : '');
+  $('#subs').innerHTML = s.map((id, i) => { const x = PROVIDERS.find(p => p.id === id); return x ? `<button class="sframe on" data-i="${i}" title="${esc(x.n)}" aria-label="${esc(x.n)} ändern"><img src="${provLogo(x)}" alt=""></button>` : '' }).join('')
+    + (s.length < SUB_MAX ? `<button class="sframe add" data-i="${s.length}" title="Abo hinzufügen" aria-label="Abo hinzufügen">${PLUS}</button>` : '');
 }
 $('#subs').onclick = e => {
   const b = e.target.closest('.sframe'); if (!b) return;
   const i = +b.dataset.i, s = (S.profile.subs ||= []), curId = s[i];
   openFloat({title: curId ? 'Abo ändern' : 'Welches Abo hast du?', search:false,
     render(){
-      return `<div class="plist">${PROVIDERS.filter(x => x.id === curId || !s.includes(x.id)).map(x => `<button class="prow ${x.id === curId ? 'on' : ''}" data-pick="${x.id}"><i style="background:${x.c}"></i>${esc(x.n)}</button>`).join('')}</div>`
+      return `<div class="plist">${PROVIDERS.filter(x => x.id === curId || !s.includes(x.id)).map(x => `<button class="prow ${x.id === curId ? 'on' : ''}" data-pick="${x.id}"><img src="${provLogo(x)}" alt="">${esc(x.n)}</button>`).join('')}</div>`
         + (curId ? `<button class="prow rm" data-pick="">Abo entfernen</button>` : '');
     },
     pick(id){
@@ -2737,23 +3007,22 @@ $('#import').onclick = () => {
       if (!d.r) throw 0;
       Object.assign(S.r, d.r); Object.assign(S.items, d.items||{});
       if (d.profile){ S.profile.name = d.profile.name || S.profile.name; S.profile.subs = d.profile.subs || S.profile.subs }
-      save(); dirty = true; closeSheet(); renderProfile(); toast('Daten übernommen');
+      save(); dirty = true; closeSheet(); renderProfile();
     }catch{ toast('Das sieht nicht nach FilmSwipe-Daten aus') }
   };
 };
 $('#reset').onclick = () => {
-  openSheet(`<h3>Wirklich alles löschen?</h3><p class="hint">Profil, Listen und Bewertungen werden aus diesem Browser entfernt. Das kann nicht rückgängig gemacht werden.</p><div class="dlgb"><button class="btn ghost" id="rx">Abbrechen</button><button class="btn" id="rok">Alles löschen</button></div>`);
-  $('#rx').onclick = closeSheet;
-  $('#rok').onclick = async () => {
+  confirmBox({title:'Wirklich alles löschen?', text:'Profil, Listen und Bewertungen werden aus diesem Browser entfernt. Das kann nicht rückgängig gemacht werden.', yes:'Alles löschen', no:'Abbrechen', async ok(){
     try{ localStorage.removeItem('fs_state') }catch{}
     // bewusst zurückgesetzt: leere Sicherung schreiben, damit nichts automatisch zurückkommt (alte Stände bleiben im Ordner backup/)
     if (BACKUP) await fetch('/api/backup', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({r:{}, items:{}, profile:{name:'',avatar:'',subs:[]}})}).catch(() => {});
-    location.hash = ''; location.reload() };
+    location.hash = ''; location.reload() }});
 };
 
 /* ---------- Toast & Navigation ---------- */
 let tt;
-setTimeout(() => { const n = sessionStorage.getItem('fs_restored'); if (n){ sessionStorage.removeItem('fs_restored'); toast(`Deine ${n} Bewertungen wurden aus der Sicherung zurückgeholt`) } }, 600);
+setTimeout(() => { const n = sessionStorage.getItem('fs_restored'); if (n){ sessionStorage.removeItem('fs_restored'); } }, 600);
+/* Nur für Fehler und Hinweise, die man sonst nirgends sieht (klein, unten). Keine Bestätigungen: der Nutzer will sie nicht. */
 function toast(m){ const t = $('#toast'); t.textContent = m.replace(/&amp;/g,'&'); t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2400) }
 /* „entdecken“ (Filme bewerten) ist eine Unterseite vom Profil, erreichbar über die Plus-Kachel in der Liste */
 const navOf = v => v === 'entdecken' ? 'profil' : v;
@@ -3197,8 +3466,8 @@ const startReady = Promise.all([Promise.race([bkReady, new Promise(r => setTimeo
 startReady.then(() => {
   window.fsStarted = true;
   renderAcct(); updateCount();
-  if (idbRestore.n){ resetFr(); dirty = true; route() }   // zurückgeholte Bewertungen sofort berücksichtigen
-  if (sessionStorage.getItem('fs_confirmed')){ sessionStorage.removeItem('fs_confirmed'); toast('E-Mail bestätigt – du bist angemeldet ✓') }
+  if (idbRestore.n){ resetFr(); dirty = true; fyPurge(); route() }   // zurückgeholte Bewertungen sofort berücksichtigen
+  if (sessionStorage.getItem('fs_confirmed')){ sessionStorage.removeItem('fs_confirmed'); }
   if (AUTH || Object.keys(S.r).length) S.intro = true;
   if (needAuth()) showAuth();
   else if (!S.intro) showIntro();
@@ -3209,6 +3478,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 loadPool();
 Promise.race([Promise.all([tmReady, pplLoaded]), new Promise(r => setTimeout(r, 350))]).then(route);
 loadTrending(); loadFresh(); loadHype();
+setTimeout(() => loadTmdbNos().catch(() => {}), 4000);
 setTimeout(() => loadPeople().catch(() => {}), 2500);
 /* Liste, Likes & Lieblingsfilme im Hintergrund vorladen → beim Öffnen des Profils sind die Cover sofort da */
 setTimeout(() => {
