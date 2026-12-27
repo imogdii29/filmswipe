@@ -548,14 +548,25 @@ function jwInfo(it, full){
   JWRUN.set(it.id, p);
   return p;
 }
+function mergeDet(d, j){
+  const out = Object.assign({}, d || {});
+  if (j && !j.none){
+    out.provs = j.provs; out.castN = j.castN;
+    if (j.cast.length >= (out.castFull?.length || 0)) out.castFull = j.cast;
+  }
+  return out;
+}
+/* Was wir über den Film schon gespeichert haben (sofort, ohne Netz) – nur, wenn die ganze Besetzung dabei ist */
+function detailsKnown(it){
+  const d = mergeDet(S.key ? TM['d:' + it.id] : TM['w2:' + it.id], JWMEM.get(it.id) || TM['jw:' + it.id]);
+  return d.castFull?.length ? d : null;
+}
 /* Details: Schauspieler, Anbieter (DE), Reihe */
 async function details(it){
   const [d, j] = await Promise.all([detailsBase(it).catch(() => null), jwInfo(it).catch(() => undefined)]);
   if (j === undefined) return d;                      // JustWatch nicht erreichbar → wie bisher
-  const out = Object.assign({}, d || {});
+  const out = mergeDet(d, j);
   if (j){
-    out.provs = j.provs; out.castN = j.castN;
-    if (j.cast.length >= (out.castFull?.length || 0)) out.castFull = j.cast;
     if (!it.a?.length && j.cast.length){ it.a = j.cast.slice(0, 3).map(x => x.n); if (S.items[it.id]){ S.items[it.id].a = it.a; save() } }
   }
   return out;
@@ -2394,15 +2405,76 @@ $('#results').addEventListener('click', e => {
 
 /* ---------- Detail ---------- */
 const SICON = k => ICON[k];
-const castHTML = c => `<div><i data-actor="${esc(c.n)}" ${c.img ? `style="background-image:url('${esc(c.img)}')" class="ph-on"` : `style="background-color:hsl(${hue(c.n)} 35% 28%)"`}>${c.img ? '' : esc(c.n.split(/\s+/).map(w => w[0]).slice(0, 2).join(''))}</i><span>${esc(c.n)}</span>${c.r ? `<small>${esc(c.r)}</small>` : ''}</div>`;
+const castHTML = p => { const c = p.img ? p : {...p, img:PEOPLE[p.n]}; return `<div><i data-actor="${esc(c.n)}" ${c.img ? `style="background-image:url('${esc(c.img)}')" class="ph-on"` : `style="background-color:hsl(${hue(c.n)} 35% 28%)"`}>${c.img ? '' : esc(c.n.split(/\s+/).map(w => w[0]).slice(0, 2).join(''))}</i><span>${esc(c.n)}</span>${c.r ? `<small>${esc(c.r)}</small>` : ''}</div>` };
+/* Platzhalter in genau derselben Größe, solange die Besetzung noch lädt (statt erst 3 Leute und dann plötzlich alle) */
+const CAST_SKEL = '<div class="castw"><div class="dcast wait" aria-hidden="true">' + '<div><i class="skel"></i><span class="skel"></span></div>'.repeat(6) + '</div></div>';
 let detIt = null, detFrom = null;
 /* pop = schwebendes Fenster (bei „Für dich“) statt ganzer Seite */
 let detRate = null;                             // offen, solange die Bewertungs-Auswahl aufgeklappt ist: klappt sie wieder zu
+/* ---------- Trailer ----------
+   Welche es gibt, weiß TMDB; abgespielt wird im offiziellen YouTube-Player. YouTube wird erst beim Antippen geladen, vorher geht nichts dorthin.
+   Das Poster bleibt stehen, bis das Video wirklich läuft, dann blendet es an derselben Stelle ein. Über dem Player liegt nichts von uns (YouTube-Regel). */
+async function trailers(it){
+  const key = 'v:' + it.id, c = TM[key];
+  if (c && Date.now() - c.at < (c.list.length ? 7 : 1) * 864e5) return c.list;
+  if (!S.key) return [];
+  const id = await tmdbId(it); if (!id) return [];
+  const j = await tmdb(`/${it.k === 'tv' ? 'tv' : 'movie'}/${id}/videos`, {include_video_language:'de,en,null'});
+  // richtiger Trailer vor Teaser, Deutsch vor Englisch, offizielle zuerst; Sonderfassungen und spätere Staffeln nach hinten
+  const pts = v => (v.type === 'Trailer' ? 4 : 0) + (v.iso_639_1 === 'de' ? 3 : 0) + (v.official ? 1 : 0)
+    - (/audiodes|audio desc|gebärden|sign language|red ?band|tv.?spot|imax|re.?release|anniversary|jubiläum/i.test(v.name) ? 3 : 0) - (/(staffel|season)\s*0*([2-9]|\d\d)\b/i.test(v.name) ? 1.5 : 0);
+  const list = (j.results || []).filter(v => v.site === 'YouTube' && /^(Trailer|Teaser)$/.test(v.type) && /^[\w-]{11}$/.test(v.key))
+    .map(v => ({key:v.key, p:pts(v)})).sort((a, b) => b.p - a.p).slice(0, 4).map(v => v.key);
+  TM[key] = {at:Date.now(), list}; saveTM();
+  return list;
+}
+const YT = 'https://www.youtube-nocookie.com';
+let TV = null;                                           // laufender Trailer: {hero, list, i, f = Player}
+function trailerOn(hero, list){
+  trailerOff();
+  const b = document.createElement('div'); b.className = 'dtv'; hero.querySelector('.dhtxt').before(b);
+  hero.classList.add('play'); TV = {hero, list, i:0, b}; tvLoad();
+}
+/* Video läuft → aus dem Unsichtbaren einblenden, das Poster verschwindet dahinter */
+function tvShow(t){
+  if (TV !== t || t.hero.classList.contains('show')) return;
+  t.hero.classList.add('show'); t.hero.closest('.dbox').scrollTo({top:0, behavior:'smooth'});
+}
+function tvLoad(){
+  const t = TV, k = t.list[t.i];
+  if (!k){                                               // keiner lässt sich hier abspielen (gesperrt oder gelöscht)
+    t.b.innerHTML = `<p>Der Trailer lässt sich hier nicht abspielen.<a href="https://www.youtube.com/watch?v=${t.list[0]}" target="_blank" rel="noopener">Auf YouTube ansehen</a></p>`; t.f = null; return tvShow(t);
+  }
+  const f = t.f = document.createElement('iframe');
+  f.title = 'Trailer'; f.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin';      // ohne Absender-Adresse spielt YouTube nichts ab
+  f.src = `${YT}/embed/${k}?autoplay=1&playsinline=1&rel=0&hl=de&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`;
+  // Player nach Fehlern und Ende fragen, bis er antwortet
+  let n = 0; const ask = () => { if (TV !== t || t.f !== f || t.heard === f || n++ > 20) return;
+    for (const m of [{event:'listening', id:1, channel:'widget'}, {event:'command', func:'addEventListener', args:['onError'], id:1, channel:'widget'}]) f.contentWindow?.postMessage(JSON.stringify(m), YT);
+    setTimeout(ask, 300) };
+  f.onload = () => { ask(); setTimeout(() => { if (t.f === f) tvShow(t) }, 2500) };      // startet es nicht von allein (iPhone, Werbung), den Player trotzdem zeigen
+  t.b.replaceChildren(f);
+}
+addEventListener('message', e => {
+  const t = TV; if (!t?.f || e.origin !== YT || e.source !== t.f.contentWindow) return;
+  let m; try{ m = JSON.parse(e.data) }catch{ return }
+  t.heard = t.f;
+  if (m.event === 'onError'){ t.i++; tvLoad() }          // gesperrt oder gelöscht → nächster
+  else if (m.info?.playerState === 1) tvShow(t);
+  else if (m.event === 'infoDelivery' && m.info?.playerState === 0 && !document.fullscreenElement) trailerOff();      // zu Ende → Poster wieder da
+});
+function trailerOff(){
+  const t = TV; if (!t) return; TV = null;
+  const b = t.b, seen = t.hero.classList.contains('show');
+  t.hero.classList.remove('show'); b.replaceChildren();      // Ton sofort aus
+  const end = () => { b.remove(); if (TV?.hero !== t.hero) t.hero.classList.remove('play') };
+  if (seen && t.hero.isConnected) setTimeout(end, 350); else end();
+}
 async function openDetail(it, from, pop){
   if (!it) return;
   detIt = it; detFrom = from && from.isConnected ? from : null;
   detRate = null;
-  let rateOpen = false, full = false, dd = null, castShown = 20, castX = 0, castBusy = false;
+  let rateOpen = false, full = false, dd = detailsKnown(it), loading = !dd, castShown = 20, castX = 0, castBusy = false, tvList = [];
   /* Überall gleich: goldener Knopf „Bewerten“ + Watchlist. Nur beim Bewerten neuer Filme stehen die Stufen (mit „Nicht gesehen“) direkt da. */
   const STAR = '<svg viewBox="0 0 24 24"><path d="m12 2.8 2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/></svg>';
   const statusHTML = () => {
@@ -2420,12 +2492,15 @@ async function openDetail(it, from, pop){
   const draw = () => {
     const d = dd;
     const ms = it.f ? members(it).filter(m => m.id !== it.id).sort((x,y) => (x.n||99)-(y.n||99) || (x.y||0)-(y.y||0)).slice(0, 12) : [];
+    const wait = loading && !d;
     const castL = d?.castFull?.length ? d.castFull : (it.a || []).map(n => ({n}));
     const castN = Math.max(castL.length, d?.castN || 0);
     const facts = [['Jahr', it.y], ['Typ', typeName(it)], it.f ? ['Reihe', frName(it) + (it.n ? ' · Teil ' + it.n : '')] : null, it.o && it.o !== it.t ? ['Original', it.o] : null].filter(x => x && x[1]);
     return `<button class="dx" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <div class="dhero" data-drag>
         <div class="dhbg"></div><div class="dhimg">${posterSlot(it, 'poster', 'xl')}</div>
+        <button class="dtr" data-trailer aria-label="Trailer abspielen" hidden><svg viewBox="0 0 24 24"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.6-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6z"/></svg></button>
+        <button class="dtx" data-trailer aria-label="Zurück zum Poster"><svg viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></svg></button>
         <div class="dhtxt">
           <div class="dkick">${isNew(it)?'<span class="tag neu">Neu</span>':''}${esc(typeName(it))} · ${esc(it.y||'')}${(it.g||[]).length ? ' · ' + it.g.slice(0,2).map(esc).join(', ') : ''}</div>
           <h3 id="dett">${esc(it.t)}</h3>
@@ -2433,8 +2508,8 @@ async function openDetail(it, from, pop){
         </div>
       </div>
       <div class="dmid">
-        <p class="dplot ${full?'full':''}" data-plot>${esc(it.p || 'Keine Beschreibung verfügbar.')}</p>
-        ${castL.length ? `<h4>Besetzung${castN > 1 ? ` <small>${castN}</small>` : ''}</h4><div class="castw"><div class="dcast">${castL.slice(0, castShown).map(castHTML).join('')}</div><button class="cnext" data-castnext aria-label="Weitere Schauspieler"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></div>` : ''}
+        ${wait && !it.p ? '<p class="dplot short pskel" aria-hidden="true"><i class="skel"></i><i class="skel"></i><i class="skel"></i></p>' : `<p class="dplot ${full?'full':''}" data-plot>${esc(it.p || 'Keine Beschreibung verfügbar.')}</p>`}
+        ${wait ? '<h4>Besetzung</h4>' + CAST_SKEL : castL.length ? `<h4>Besetzung${castN > 1 ? ` <small>${castN}</small>` : ''}</h4><div class="castw"><div class="dcast">${castL.slice(0, castShown).map(castHTML).join('')}</div><button class="cnext" data-castnext aria-label="Weitere Schauspieler"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></div>` : ''}
         ${ms.length ? `<h4>Aus der Reihe</h4><div class="drow">${ms.map(m => `<button class="dri" data-open="${esc(m.id)}">${posterSlot(m,'th')}<span>${esc(m.t)}</span>${st(m.id) ? `<em class="gs s-${st(m.id)}">${SICON(st(m.id))}</em>` : ''}</button>`).join('')}</div>` : ''}
         <h4>Infos</h4>
         <div class="dfacts">${facts.map(([k,v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('')}</div>
@@ -2442,21 +2517,26 @@ async function openDetail(it, from, pop){
       </div>`;
   };
   const box = $('#detc');
-  const paint = () => { box.innerHTML = draw(); fillPosters(box); setupHero(box); syncMid() };
+  const paint = () => { trailerOff(); box.innerHTML = draw(); fillPosters(box); setupHero(box); syncMid() };
   /* Nachgeladenes nur unten einsetzen – das große Poster bleibt unberührt stehen */
   const paintMid = () => {
     const t = document.createElement('template'); t.innerHTML = draw();
-    box.querySelector('.dmid').replaceWith(t.content.querySelector('.dmid')); fillPosters(box.querySelector('.dmid')); syncMid();
+    const m = box.querySelector('.dmid'), was = !!m.querySelector('.dcast.wait');
+    m.innerHTML = t.content.querySelector('.dmid').innerHTML; fillPosters(m); syncMid();      // Rahmen bleibt stehen, damit eine laufende Animation weiterläuft
+    if (was) m.querySelector('.dcast')?.animate([{opacity:0}, {opacity:1}], {duration:220, easing:'ease-out'});
   };
+  /* Misst, sobald die Besetzung wirklich zu sehen ist: Beim Aufbauen ist das Fenster noch versteckt und alles 0 breit, dann bliebe der Pfeil weg */
+  const castRO = new ResizeObserver(es => es.forEach(e => castSync(e.target)));
   const syncMid = () => {
     fillActors(box);
     const pl = box.querySelector('[data-plot]');
     if (pl && !full && pl.scrollHeight <= pl.clientHeight + 2) pl.classList.add('short');
     const cb = box.querySelector('.dcast');
-    if (cb){ cb.scrollLeft = castX; cb.onscroll = () => { castX = cb.scrollLeft; castSync(cb) }; castSync(cb) }
+    if (cb && !cb.classList.contains('wait')){ cb.scrollLeft = castX; cb.onscroll = () => { castX = cb.scrollLeft; castSync(cb) }; castRO.disconnect(); castRO.observe(cb) }
   };
   /* Besetzung: hinten wachsen immer mehr Leute nach; der Pfeil verschwindet erst ganz am Ende */
   const castSync = cb => {
+    if (!cb.clientWidth || !cb.isConnected) return;
     const list = dd?.castFull || [], near = cb.scrollLeft + cb.clientWidth > cb.scrollWidth - 400;
     const add = () => { const l = dd?.castFull || []; if (castShown >= l.length || !cb.isConnected) return; cb.insertAdjacentHTML('beforeend', l.slice(castShown, castShown + 20).map(castHTML).join('')); castShown += 20; fillActors(cb) };
     if (near && castShown < list.length) add();
@@ -2469,6 +2549,7 @@ async function openDetail(it, from, pop){
   };
   box.onclick = e => {
     if (e.target.closest('[data-close]')) return closeDetail();
+    if (e.target.closest('[data-trailer]')) return TV ? trailerOff() : trailerOn(box.querySelector('.dhero'), tvList);
     if (e.target.closest('[data-rateopen]')) return setRate(true);
     if (e.target.closest('[data-addwl]')){ setLike(it, true); drawStatus(); return likeChanged(it) }
     if (e.target.closest('[data-unwl]')) return askUnlike(it, () => { if (cur === 'profil' && detIt === it) closeDetail(); else if (detIt === it) drawStatus() });
@@ -2488,8 +2569,13 @@ async function openDetail(it, from, pop){
     if (next) afterRate(it, next);
   };
   paint();
+  trailers(it).then(l => { if (detIt === it && l.length){ tvList = l; box.querySelector('.dtr').hidden = false } }).catch(() => {});
   const det = $('#det'), dbox = $('#det .dbox');
-  dbox.scrollTop = 0;
+  dbox.scrollTop = 0; dragReset();
+  /* Unter dem großen Poster liegt schon die kleine Fassung, die man gerade angetippt hat: gleicher Ausschnitt, also kein Ruck, wenn das scharfe Bild da ist */
+  { const w = box.querySelector('.dhimg'), im = w.querySelector('img.ld:not(.ok)'), raw = posterKnown(it), t = detFrom?.querySelector('img');
+    const u = im && ((t?.complete && t.naturalWidth && t.currentSrc) || (isHQ(raw) && smallImg(raw, cur === 'fuerdich')));
+    if (u){ w.classList.add('pre'); w.style.backgroundImage = `url("${u}")` } }
   det.hidden = false; det.classList.remove('closing', 'zoom');
   det.classList.toggle('pop', !!pop);
   const grow = pop ? null : zoomDetail(detFrom, true);
@@ -2498,8 +2584,12 @@ async function openDetail(it, from, pop){
   // Schauspieler, deutscher Plot (und mit TMDB: Anbieter) nachladen
   try{
     titleIds(it);
-    [dd] = await Promise.all([details(it).catch(() => null), grow]);      // erst fertig aufziehen, dann neu zeichnen (sonst ruckelt es)
-    if (detIt === it && $('#det').classList.contains('on')) paintMid();
+    const sig = d => JSON.stringify([d?.castFull?.slice(0, castShown), d?.castN, d?.provs, it.p]), old = sig(dd);
+    // erst das Poster fertig aufziehen, dann neu zeichnen (sonst ruckelt es) – der Text darunter taucht erst danach auf
+    const [d] = await Promise.all([details(it).catch(() => null), grow && new Promise(f => setTimeout(f, 460))]);
+    if (detIt !== it || !$('#det').classList.contains('on')) return;
+    loading = false; if (d) dd = {...d};
+    if (sig(dd) !== old || box.querySelector('.dcast.wait')) paintMid();           // nichts Neues → nichts anfassen
   }catch{}
 }
 /* Großes Poster oben: scharfe Bilder füllen alles, kleine Bilder schweben scharf über einer unscharfen Version
@@ -2649,29 +2739,37 @@ function fillActors(root){
    der dunkle Verlauf von unten darüber, und Titel, Knöpfe und Beschreibung tauchen nacheinander auf. Beim Schließen dasselbe rückwärts.
    Poster und Verlauf liegen dabei als Attrappe HINTER der Seite – am Ende wird unsichtbar auf die echte Seite gewechselt. */
 let zoomA = null;
-function zoomDetail(el, open, dy = 0){
+function zoomDetail(el, open, dy = 0, drag = null){
   if (!el?.isConnected) return null;
   const det = $('#det'), box = $('#det .dbox'), hero = box.querySelector('.dhero');
   const a = det.getBoundingClientRect(), r = el.getBoundingClientRect();
   if (!hero || !r.width || !a.width || r.bottom < a.top || r.top > a.bottom) return null;
   zoomA?.stop();
-  // Endgröße = so, wie object-fit:cover das Poster oben auf der Seite zeigt (Ausschnitt 18 % von oben)
-  const W = hero.clientWidth, H = hero.clientHeight, k = Math.max(W / r.width, H / r.height), w = r.width * k, h = r.height * k;
-  const ox = (W - w) / 2, oy = (H - h) * .18, pic = el.querySelector('img') || el, rad = parseFloat(getComputedStyle(pic).borderRadius) || parseFloat(getComputedStyle(el).borderRadius) || 0;
+  // Attrappe = das ganze Poster in seinem echten Seitenverhältnis, Endgröße so, wie object-fit:cover es oben auf der Seite zeigt (Ausschnitt 18 % von oben)
+  const ti = el.querySelector('img'), ar = ti?.naturalWidth ? ti.naturalWidth / ti.naturalHeight : r.width / r.height;
+  const W = hero.clientWidth, H = hero.clientHeight, w = Math.max(W, H * ar), h = w / ar;
+  const ox = (W - w) / 2, oy = (H - h) * .18, pic = ti || el, rad = parseFloat(getComputedStyle(pic).borderRadius) || parseFloat(getComputedStyle(el).borderRadius) || 0;
+  // in der Kachel: Poster füllt sie mittig, der Rest ist abgeschnitten
+  const tw = Math.max(r.width, r.height * ar), th = tw / ar, k = w / tw, cx = (tw - r.width) / 2, cy = (th - r.height) / 2;
   const g = document.createElement('div'); g.className = 'dghost'; g.style.width = w + 'px'; g.style.height = h + 'px';
-  const ti = el.querySelector('img'), hi = hero.querySelector('.dhimg img'), src = (!open && hi?.complete && hi.naturalWidth && hi.src) || ti?.currentSrc || ti?.src;
+  const hi = hero.querySelector('.dhimg img'), src = (!open && hi?.complete && hi.naturalWidth && hi.src) || ti?.currentSrc || ti?.src;
   if (src) g.style.backgroundImage = `url("${src}")`;
   else { const c = el.firstElementChild?.cloneNode(true); if (c) g.append(c) }
   const fd = document.createElement('div'); fd.className = 'dfade'; fd.innerHTML = '<i></i><b></b>'; fd.style.setProperty('--hh', H + 'px');
   const [top, sheet] = fd.children, A = a.height, off = open ? 0 : dy - Math.min(box.scrollTop, H * .5);
   det.prepend(g, fd);
-  const small = {transform:`translate(${r.left - a.left}px,${r.top - a.top}px) scale(${1 / k})`, clipPath:`inset(0px 0px 0px 0px round ${rad * k}px)`};
-  const big = {transform:`translate(${ox}px,${oy + off}px) scale(1)`, clipPath:`inset(0px ${-ox}px 0px ${-ox}px round 0px)`};
+  const small = {transform:`translate(${r.left - a.left - cx}px,${r.top - a.top - cy}px) scale(${1 / k})`, clipPath:`inset(${cy * k}px ${cx * k}px ${cy * k}px ${cx * k}px round ${rad * k}px)`};
+  let big = {transform:`translate(${ox}px,${oy + off}px) scale(1)`, clipPath:`inset(0px ${-ox}px 0px ${-ox}px round 0px)`}, from = 1;
+  if (drag){                                             // weggewischt: genau da weitermachen, wo der Finger die Seite losgelassen hat
+    const {x, s, rad:R, dim} = drag, tx = x + a.width * (1 - s) / 2, ty = a.height * (1 - s) / 2;
+    big = {transform:`translate(${tx + ox * s}px,${ty + (oy + off) * s}px) scale(${s})`, clipPath:`inset(${Math.max(0, -oy - off)}px ${-ox}px 0px ${-ox}px round ${R}px)`};
+    fd.style.cssText += `;transform-origin:0 0;transform:translate(${tx}px,${ty}px) scale(${s});border-radius:${R}px`; from = dim;
+  }
   const T = open ? 440 : 340, ease = open ? 'cubic-bezier(.25,.8,.25,1)' : 'cubic-bezier(.4,.05,.2,1)', dim = c => ({backgroundColor:`rgba(15,13,14,${c})`});
   det.classList.add('zoom'); det.classList.toggle('zin', open); det.classList.toggle('zout', !open);
   el.style.visibility = 'hidden';
   const an = [g.animate(open ? [small, big] : [big, small], {duration:T, easing:ease, fill:'both'}),
-    det.animate(open ? [dim(0), dim(1)] : [dim(1), dim(0)], {duration:T, easing:'ease-out', fill:'both'}),
+    det.animate(open ? [dim(0), dim(1)] : [dim(from), dim(0)], {duration:T, easing:'ease-out', fill:'both'}),
     sheet.animate(open ? [{transform:`translateY(${A - H * .42}px)`}, {transform:'none'}] : [{transform:`translateY(${off}px)`}, {transform:`translateY(${A - H * .42}px)`}], open ? {duration:680, delay:120, easing:'cubic-bezier(.22,.75,.25,1)', fill:'both'} : {duration:260, easing:'cubic-bezier(.4,0,.7,.6)', fill:'both'}),
     top.animate(open ? [{opacity:0}, {opacity:1}] : [{opacity:1}, {opacity:0}], {duration:open ? 600 : 200, fill:'both'})];
   // Inhalt taucht von oben nach unten auf, während der Verlauf hochkommt
@@ -2685,40 +2783,95 @@ function zoomDetail(el, open, dy = 0){
   // Zeitgeber als Netz: Im Hintergrund-Tab laufen Animationen nicht zu Ende
   if (!open) return Promise.race([an[0].finished.catch(() => {}), wait(T + 150)]).then(() => me);
   return (async () => {
-    // scharfes Bild weich über die Attrappe blenden, sobald es da ist – so gibt es am Ende keinen Sprung
-    const im = hero.querySelector('.dhimg img'), sharp = im ? Promise.race([im.decode().catch(() => {}), wait(2200)]) : null;
-    await Promise.all([wait(1060), sharp]);
+    // scharfes Bild über die Attrappe legen, sobald es da ist – meist noch während sie wächst; gleicher Ausschnitt, also kein Sprung
+    const im = hero.querySelector('.dhimg img'), sharp = im && im.decode().then(async () => {
+      if (zoomA !== me || !im.naturalWidth) return;
+      const n = new Image(); n.className = 'dsharp'; n.alt = ''; n.referrerPolicy = 'no-referrer'; n.src = im.currentSrc || im.src;
+      await n.decode(); if (zoomA !== me) return;
+      g.append(n); await Promise.race([n.animate([{opacity:0}, {opacity:1}], {duration:110, fill:'both'}).finished, wait(160)]);
+    }).catch(() => {});
+    await Promise.all([wait(1060), Promise.race([sharp, wait(1300)])]);      // dauert es länger, liegt unter dem Poster die kleine Fassung (.pre)
     if (zoomA !== me) return;
-    if (im?.naturalWidth){
-      const n = document.createElement('div'); n.className = 'dsharp'; n.style.backgroundImage = `url("${im.currentSrc || im.src}")`; g.append(n);
-      n.animate([{opacity:0}, {opacity:1}], {duration:200, fill:'both'}); await wait(230);
-    }
     me.stop();
   })();
 }
-function closeDetail(dy = 0){
+function closeDetail(dy = 0, drag = null){
   if (!detIt) return;
   const d = $('#det'), id = detIt.id, pop = d.classList.contains('pop'); let el = detFrom;
   detIt = null; detRate = null;
+  if (pop || !el) TV?.b.replaceChildren(), TV = null; else trailerOff();      // Ton sofort aus; beim Zurückfliegen in die Kachel steht oben wieder das Poster
   // Liste inzwischen neu gezeichnet? Dann in die neue Kachel desselben Films zurück
   if (el && !el.isConnected) el = [...$$('#lpanel.on .gi'), ...$$('#list .gi')].find(x => x.dataset.id === id);
-  const back = !pop && el && zoomDetail(el, false, +dy || 0);
-  const done = () => { d.hidden = true; d.classList.remove('on', 'closing', 'pop', 'zoom', 'zin', 'zout') };
+  const back = !pop && el && zoomDetail(el, false, +dy || 0, drag);
+  const done = () => { d.hidden = true; d.classList.remove('on', 'closing', 'pop', 'zoom', 'zin', 'zout'); dragReset() };
   if (back) return back.then(me => { if (!detIt) done(); me.stop() });
   zoomA?.stop(); d.classList.remove('zoom');
+  if (drag) d.style.setProperty('--cx', drag.x + 'px');
   d.classList.add('closing');
   d.classList.remove('on');
   setTimeout(() => { if (!detIt) done() }, 360);
 }
 $('#det').addEventListener('click', e => { if (e.target.id === 'det') closeDetail() });
-/* Nach unten ziehen zum Schließen (wie iOS) */
-{
-  const box = $('#det .dbox'); let y0 = null, dy = 0;
-  box.addEventListener('pointerdown', e => { if (box.scrollTop > 0 || e.target.closest('button,a')) return; y0 = e.clientY; dy = 0 });
-  box.addEventListener('pointermove', e => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); if (dy > 4){ box.style.transition = 'none'; box.style.transform = `translateY(${dy}px)` } });
-  const up = () => { if (y0 === null) return; y0 = null; box.style.transition = ''; box.style.transform = ''; if (dy > 110) closeDetail(dy) };
-  box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+/* Wegziehen zum Schließen (wie iOS): nach unten oder – mit dem Finger – von links nach rechts.
+   Beim Wischen nach rechts hängt die Seite am Finger und fliegt beim Loslassen in ihre Kachel zurück (Öffnen rückwärts). */
+function dragReset(){
+  const d = $('#det'), b = $('#det .dbox');
+  for (const p of ['transform', 'transition', 'border-radius']) b.style.removeProperty(p);
+  d.style.removeProperty('background'); d.style.removeProperty('--cx');
 }
+{
+  const det = $('#det'), box = $('#det .dbox'); let g = null, noClick = false;
+  const edge = x => x - box.getBoundingClientRect().left <= 24;
+  const pose = x => { const p = Math.min(1, x / box.clientWidth); return {x, s:1 - .12 * p, rad:Math.min(28, x * .35), dim:.75 * (1 - .7 * p)} };
+  // iPhone: am linken Rand würde sonst Safaris eigene Zurück-Geste die Seite dahinter wechseln
+  if ('GestureEvent' in window) box.addEventListener('touchstart', e => { if (e.touches.length === 1 && edge(e.touches[0].clientX)) e.preventDefault() }, {passive:false});
+  box.addEventListener('pointerdown', e => {
+    if (e.button > 0 || !e.isPrimary || !detIt || CFM) return;
+    const side = e.pointerType !== 'mouse' && (edge(e.clientX) || !e.target.closest('.dcast,.drow'));        // Besetzung und Reihe lassen sich selbst seitlich schieben
+    const down = box.scrollTop <= 0 && !e.target.closest('button,a');
+    g = side || down ? {id:e.pointerId, x0:e.clientX, y0:e.clientY, t0:e.timeStamp, side, down, on:'', v:0} : null;
+  });
+  box.addEventListener('pointermove', e => {
+    if (!g || g.id !== e.pointerId) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (!g.on){
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+      if (g.side && dx > Math.abs(dy) * 1.2) g.on = 'x'; else if (g.down && dy > Math.abs(dx)) g.on = 'y'; else { g = null; return }
+      if (g.on === 'x'){ zoomA?.stop(); try{ box.setPointerCapture(g.id) }catch{} }
+      box.style.transition = 'none';
+    }
+    if (g.on === 'y'){ g.v = Math.max(0, dy); box.style.transform = `translateY(${g.v}px)`; return }
+    g.v = Math.max(0, dx - 8); const p = g.pose = pose(g.v);
+    box.style.transform = `translateX(${p.x}px) scale(${p.s})`;
+    if (!det.classList.contains('pop')){ box.style.borderRadius = p.rad + 'px'; det.style.background = `rgba(15,13,14,${p.dim})` }
+  });
+  const up = e => {
+    if (!g || g.id !== e.pointerId) return;
+    const {on, v, t0, pose:p} = g; g = null; if (!on) return;
+    if (on === 'y'){ dragReset(); if (v > 110) closeDetail(v); return }
+    noClick = true; setTimeout(() => noClick = false, 80);
+    if (e.type === 'pointerup' && p && (v > box.clientWidth * .28 || (v > 40 && v / Math.max(1, e.timeStamp - t0) > .5))) return closeDetail(0, p);
+    const t = box.style.transform; dragReset();
+    if (t) box.animate([{transform:t}, {transform:'none'}], {duration:240, easing:'cubic-bezier(.2,.85,.25,1)'});
+  };
+  box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+  box.addEventListener('click', e => { if (noClick){ e.stopPropagation(); e.preventDefault() } }, true);
+}
+/* Am PC: Besetzung und Reihe mit gedrückter Maus ziehen (mit dem Finger geht das von selbst) */
+{
+  const c = $('#detc'); let m = null, eat = false;
+  c.addEventListener('pointerdown', e => { eat = false; const r = e.pointerType === 'mouse' && e.button === 0 && !e.target.closest('.cnext') && e.target.closest('.dcast,.drow'); m = r ? {r, x:e.clientX, l:r.scrollLeft} : null });
+  addEventListener('pointermove', e => { if (!m) return; if (!(e.buttons & 1)) return m = null; const d = e.clientX - m.x; if (Math.abs(d) > 5) eat = true; if (eat) m.r.scrollLeft = m.l - d });
+  addEventListener('pointerup', () => { m = null; if (eat) setTimeout(() => eat = false, 80) });      // nur den Klick direkt nach dem Ziehen schlucken
+  c.addEventListener('dragstart', e => { if (e.target.closest?.('.dcast,.drow')) e.preventDefault() });
+  c.addEventListener('click', e => { if (eat){ eat = false; e.stopPropagation(); e.preventDefault() } }, true);
+}
+/* Schon beim Berühren das große Poster laden – bis das Fenster offen ist, ist es meistens da */
+document.addEventListener('pointerdown', e => {
+  const x = e.target.closest?.('.gi,.res,.fav,.dri,.fyc'); if (!x) return;
+  const it = x.dataset.i !== undefined && x.classList.contains('fyc') ? recs[x.dataset.i]?.it : item(x.dataset.id || x.dataset.open);
+  if (it && posterKnown(it)) warmPosters([it], 'xl');
+}, {passive:true, capture:true});
 function openSheet(html){ restoreSet(); $('#sheetc').innerHTML = html; fillPosters($('#sheetc')); $('#sheet').classList.add('on'); $('#scrim').classList.add('on'); $('#sheet').scrollTop = 0 }
 function closeSheet(){ $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); setTimeout(() => { if (!$('#sheet').classList.contains('on')) restoreSet() }, 260) }
 $('#scrim').onclick = closeSheet;
@@ -3193,62 +3346,48 @@ function popSpinner(){
   const n = 8;
   return Array.from({length:n}, (_, i) => {
     const a = i / n * Math.PI * 2 - Math.PI / 2, x = 50 + Math.cos(a) * 35, y = 50 + Math.sin(a) * 35;
-    return `<g class="pk" style="animation-delay:${(i - n) * .1}s"><g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(i * 53) % 360}) scale(${(.9 + (i % 3) * .07).toFixed(2)})">${popG(i)}</g></g>`;
+    return `<g opacity="${(.22 + .78 * i / (n - 1)).toFixed(2)}"><g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(i * 53) % 360}) scale(${(.9 + (i % 3) * .07).toFixed(2)})">${popG(i)}</g></g>`;
   }).join('');
 }
 document.querySelectorAll('.rspin').forEach(el => el.innerHTML = `<svg viewBox="0 0 100 100">${popSpinner()}</svg>`);
-/* Ticket reißt in zwei Hälften, von hinten kommt ein neues */
-function ticketTear(a){
-  const ic = a.querySelector('svg.ti'); if (!ic || document.querySelector('.tear')) return;
-  const r = ic.getBoundingClientRect();
-  const L = 'polygon(0 0,51% 0,47% 14%,54% 28%,46% 42%,53% 56%,46% 70%,54% 84%,49% 100%,0 100%)';
-  const Rr = 'polygon(51% 0,100% 0,100% 100%,49% 100%,54% 84%,46% 70%,53% 56%,46% 42%,54% 28%,47% 14%)';
-  ic.animate([{transform:'scale(1)'}, {transform:'scale(1.15) rotate(-3deg)', offset:.25}, {transform:'scale(1)'}], {duration:200});
-  // zwei Hälften + ein paar Papierschnipsel, echte Physik wie beim Popcorn
-  const G = 2600, parts = [];
-  const add = (el, vx, vy, vr, delay) => {
-    el.style.cssText += `;position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;pointer-events:none;z-index:60;margin:0;will-change:transform,opacity`;
-    document.body.appendChild(el); parts.push({el, x:0, y:0, vx, vy, r:0, vr, delay});
-  };
-  [[L, -1], [Rr, 1]].forEach(([clip, d]) => {
-    const cl = ic.cloneNode(true); cl.classList.add('tear'); cl.style.clipPath = cl.style.webkitClipPath = clip;
-    cl.style.color = getComputedStyle(ic).color;
-    // Farben übernehmen (außerhalb der Leiste greifen die Tab-Styles nicht)
-    const src = ic.querySelectorAll('path,circle'), dst = cl.querySelectorAll('path,circle');
-    src.forEach((p, i) => { const cs = getComputedStyle(p); Object.assign(dst[i].style, {fill:cs.fill, fillOpacity:cs.fillOpacity, stroke:cs.stroke, strokeWidth:cs.strokeWidth}) });
-    add(cl, d * (170 + Math.random() * 40), -(380 + Math.random() * 60), d * (380 + Math.random() * 120), 40);
-  });
-  for (let i = 0; i < 5; i++){
-    const p = document.createElement('i'); p.className = 'tear tbit';
-    add(p, (Math.random() * 2 - 1) * 160, -(300 + Math.random() * 260), (Math.random() * 2 - 1) * 900, 40 + i * 10);
-    p.style.width = p.style.height = ''; p.style.left = (r.left + r.width / 2 - 3) + 'px'; p.style.top = (r.top + r.height / 2 - 2) + 'px';
-  }
-  ic.style.opacity = '0';
-  const t0 = performance.now(); let last = t0;
-  const step = now => {
-    const dt = Math.min(.033, (now - last) / 1000); last = now;
-    let alive = 0;
-    for (const p of parts){
-      if (!p.el.isConnected) continue;
-      if (now - t0 < p.delay){ alive++; continue }
-      // erst ein kurzes Ruckeln (Reißen), dann fliegen die Hälften seitlich weg und fallen
-      p.vy += G * dt; p.vx *= .995; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt;
-      const fade = p.y > 40 ? Math.max(0, 1 - (p.y - 40) / 60) : 1;
-      p.el.style.transform = `translate(${p.x}px,${p.y}px) rotate(${p.r}deg)`;
-      p.el.style.opacity = fade;
-      if (fade <= 0 || now - t0 > 2000) p.el.remove(); else alive++;
+/* Symbol von „Für dich“: rot-weißer Eimer, oben dieselben Popcorns, die beim Neuladen rausfliegen.
+   Als <symbol>, damit die Farben der Tab-Leiste (alles rot, wenn aktiv) nicht hineinregieren. */
+document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute;top:0;left:0" aria-hidden="true"><defs>
+  <clipPath id="nbC"><path d="M4.3 10.6h15.4l-1.75 11.2a1.4 1.4 0 0 1-1.4 1.2H7.45a1.4 1.4 0 0 1-1.4-1.2z"/></clipPath>
+  <linearGradient id="nbS"><stop offset="0" stop-color="#5a0a06" stop-opacity=".45"/><stop offset=".28" stop-color="#fff" stop-opacity=".16"/><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#5a0a06" stop-opacity=".5"/></linearGradient>
+  <linearGradient id="nbT" x2="0" y2="1"><stop offset="0" stop-color="#4a0805" stop-opacity=".5"/><stop offset="1" stop-color="#4a0805" stop-opacity="0"/></linearGradient>
+  <symbol id="navpop" viewBox="0 0 24 24"><g stroke="none">
+    ${[[8.4,5.2,.3,3,20],[15.4,5,.3,1,-30],[12,3.6,.32,0,0],[5.9,8.6,.3,4,40],[18.1,8.6,.3,2,-15],[10.1,8,.33,5,70],[14.2,8.1,.33,3,-50]].map(([x, y, k, v, r]) => `<g transform="translate(${x} ${y}) rotate(${r}) scale(${k})">${popG(v)}</g>`).join('')}
+    <g clip-path="url(#nbC)"><path fill="#ff4b3e" d="M4 10h16v13H4z"/>
+      <path fill="#fff4e2" d="M6.5 10.6h2.2l.75 12.4H7.9zM10.9 10.6h2.2l-.3 12.4h-1.6zM15.3 10.6h2.2l-1.4 12.4h-1.55z"/>
+      <path fill="url(#nbT)" d="M4 10.6h16v2.6H4z"/><path fill="url(#nbS)" d="M4 10h16v13H4z"/></g>
+  </g></symbol></defs></svg>`);
+$('#nav a[data-v="fuerdich"] .ti').outerHTML = '<svg class="ti pcorn" viewBox="0 0 24 24"><use href="#navpop"/></svg>';
+/* Popcorn-Explosion aus dem Eimer bei „Für dich“ */
+function popBurst(a){
+  const ic = a.querySelector('svg') || a, r = ic.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height * .35;
+  ic.animate([{transform:'scale(1)'}, {transform:'scale(1.14) rotate(-4deg)', offset:.3}, {transform:'scale(.96)', offset:.6}, {transform:'scale(1)'}], {duration:420, easing:'ease-out'});
+  // Flugbahnen vorher ausrechnen (Start nach oben, Schwerkraft zieht sie wieder runter) und als fertige Animation abgeben:
+  // Die läuft in der Grafikkarte und hakt nicht, während die App die neuen Filme zusammenstellt
+  const n = 7, G = 2600, DT = 1 / 60;
+  for (let i = 0; i < n; i++){
+    const el = document.createElement('div'); el.className = 'popk'; el.innerHTML = popSVG(i);
+    const sz = 11 + Math.random() * 6; el.style.width = el.style.height = sz + 'px';
+    el.style.left = (cx - sz / 2) + 'px'; el.style.top = (cy - sz / 2) + 'px';
+    const spread = (i - (n - 1) / 2) / ((n - 1) / 2), vr = (Math.random() * 2 - 1) * 720, K = [];            // spread: -1 … 1
+    let x = 0, y = 0, vx = spread * 150 + (Math.random() * 60 - 30), vy = -(430 + Math.random() * 260), r = Math.random() * 360, sc = .35, fade = 1;
+    while (fade > 0 && K.length < 90){
+      K.push({transform:`translate(${x.toFixed(1)}px,${y.toFixed(1)}px) rotate(${r.toFixed(1)}deg) scale(${sc.toFixed(2)})`, opacity:fade});
+      vy += G * DT; x += vx * DT; y += vy * DT; r += vr * DT; sc = Math.min(1, sc + DT * 9); fade = y > 40 ? Math.max(0, 1 - (y - 40) / 60) : 1;
     }
-    if (alive) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
-  // neues Ticket wächst von hinten nach – endet zusammen mit dem Wegfliegen
-  setTimeout(() => { ic.style.opacity = ''; ic.animate([
-    {transform:'scale(.3) translateY(8px)', opacity:0},
-    {transform:'scale(1.15) translateY(-1px)', opacity:1, offset:.7},
-    {transform:'scale(1) translateY(0)', opacity:1}
-  ], {duration:420, easing:'cubic-bezier(.2,.8,.3,1.2)'}) }, 320);
+    K.push({...K[K.length - 1], opacity:0});
+    document.body.appendChild(el);
+    el.animate(K, {duration:(K.length - 1) * DT * 1000, delay:i * 14, fill:'both'}).onfinish = () => el.remove();
+  }
 }
-function reloadView(v, build){
+/* Neu laden: Der alte Film blendet aus, Lade-Kreis, der neue blendet ein, wenn alles da ist. Was die App danach noch im Hintergrund holt (after), erst wenn wieder Ruhe ist */
+function reloadView(v, build, after){
   if (v.classList.contains('out')) return;
   const spin = v.querySelector('.rspin');
   v.classList.remove('in'); v.classList.add('out'); spin.classList.add('on');
@@ -3262,14 +3401,15 @@ function reloadView(v, build){
     v.querySelectorAll('img[data-up]').forEach(img => { const it = item(img.dataset.up), raw = it && posterKnown(it); if (isHQ(raw)){ img.removeAttribute('data-up'); const u = smallImg(raw, img.classList.contains('poster')); if (img.src !== u){ img.src = u; setBg(img, u, true) } } });
     v.querySelectorAll('[data-pid]').forEach(el => { const cls = el.dataset.cls || 'poster', it = item(el.dataset.pid), u = it && knownPoster(it, cls === 'poster'); if (u){ const img = new Image(); img.className = cls; img.alt = ''; img.referrerPolicy = 'no-referrer'; img.draggable = false; img.src = u; el.replaceWith(img); setBg(img, u, true) } });
     await new Promise(r => setTimeout(r, Math.max(0, 450 - (Date.now() - t0))));
+    await Promise.race([Promise.all([...v.querySelectorAll('.fyc .poster')].slice(0, 2).map(i => i.decode?.().catch(() => {}))), new Promise(r => setTimeout(r, 400))]);      // fertig entpackt → erscheint ohne Haken
     spin.classList.remove('on');
     v.classList.remove('out'); void v.offsetWidth; v.classList.add('in');
-    setTimeout(() => v.classList.remove('in'), 650);
-  }, 220);
+    setTimeout(() => { v.classList.remove('in'); after?.() }, 650);
+  }, 260);
 }
 /* Tab-Leiste wie bei iOS („Liquid Glass“): Glas-Kapsel hinter dem aktiven Tab, bewegt sich mit Feder-Physik.
    Finger drauf → Kapsel wird zur Lupe und hebt sich an, folgt dem Finger, dehnt sich beim schnellen Ziehen,
-   federt am Rand zurück. Loslassen → schnappt in den nächsten Tab. */
+   bleibt dabei immer in der Leiste. Loslassen → schnappt in den nächsten Tab. */
 const nav = $('#nav'), pill = document.createElement('i');
 pill.className = 'npill'; pill.innerHTML = '<b></b>'; nav.prepend(pill);
 $$('#nav a').forEach(a => a.draggable = false);
@@ -3283,12 +3423,16 @@ let navRaf = 0, navLast = 0;
 function pillFrame(now){
   const dt = Math.min(.032, (now - navLast) / 1000 || .016); navLast = now;
   const spring = (k, c, v, x, t) => v + (-k * (x - t) - c * v) * dt;
-  P.vx = spring(P.drag ? 900 : 420, P.drag ? 52 : 30, P.vx, P.x, P.tx); P.x += P.vx * dt;   // leicht überschwingend wie bei Apple
+  const [lo, hi] = pillBounds(), edge = P.tx <= lo || P.tx >= hi;
+  P.vx = spring(P.drag ? 900 : 420, P.drag ? 60 : edge ? 41 : 30, P.vx, P.x, P.tx); P.x += P.vx * dt;   // zur Mitte leicht überschwingend wie bei Apple, zu den äußeren Tabs weich auslaufend
+  if (P.x < lo){ P.x = lo; P.vx = Math.max(0, P.vx) } else if (P.x > hi){ P.x = hi; P.vx = Math.min(0, P.vx) }      // nie über die Enden der Leiste hinaus
   P.vw = spring(420, 34, P.vw, P.w, P.tw); P.w += P.vw * dt;
   P.vs = spring(520, 26, P.vs, P.s, P.ts); P.s += P.vs * dt;
   const st = Math.min(.16, Math.abs(P.vx) / 5000);               // Dehnung in Bewegungsrichtung
   pill.style.width = P.w.toFixed(1) + 'px';
-  pill.style.transform = `translate3d(${P.x.toFixed(1)}px,0,0) scale(${(P.s * (1 + st)).toFixed(3)},${(P.s * (1 - st * .45)).toFixed(3)})`;
+  const sx = P.s * (1 + st), sy = Math.min(1.16, P.s * (1 - st * .45)), half = P.w * sx / 2;
+  const mid = Math.max(lo + half, Math.min(hi + P.tw - half, P.x + P.w / 2));      // auch gedehnt oder vergrößert ganz in der Leiste bleiben
+  pill.style.transform = `translate3d(${(mid - P.w / 2).toFixed(1)}px,0,0) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
   // Symbol unter der Lupe vergrößern
   const h = P.drag ? tabAt(P.x + P.w / 2) : null;
   navTabs().forEach(a => a.classList.toggle('hov', a === h));
@@ -3308,9 +3452,7 @@ let navDrag = null, navNoClick = false;
 const pillBounds = () => { const ts = navTabs(), f = pillBox(ts[0]), l = pillBox(ts[ts.length - 1]); return [f.x, l.x] };
 function pillFollow(cx){
   const [lo, hi] = pillBounds(), w = P.tw;
-  let x = cx - w / 2;
-  if (x < lo) x = lo - Math.sqrt(lo - x) * 2.2; if (x > hi) x = hi + Math.sqrt(x - hi) * 2.2;   // Gummiband am Rand
-  P.tx = x; pillKick();
+  P.tx = Math.max(lo, Math.min(hi, cx - w / 2)); pillKick();
 }
 nav.addEventListener('pointerdown', e => {
   if (e.button > 0) return;
@@ -3345,10 +3487,10 @@ nav.addEventListener('click', e => { if (navNoClick){ e.preventDefault(); e.stop
 /* Aktiven Tab nochmal antippen = neu laden (wie bei TikTok/Instagram) */
 $('#nav').addEventListener('click', e => {
   const a = e.target.closest('a[data-v]');
-  if (a?.dataset.v === 'fuerdich' && a.dataset.v === cur) ticketTear(a);
+  if (a?.dataset.v === 'fuerdich' && a.dataset.v === cur) popBurst(a);
   if (!a || a.dataset.v !== cur) return;
   e.preventDefault();
-  if (cur === 'fuerdich') reloadView($('#v-fuerdich'), () => { recs.slice(0, fyIdx + 2).forEach(r => fySeen.add(r.it.id)); renderFY(); tmdbRecs(); return recs.slice(0, 2).map(r => r.it) });
+  if (cur === 'fuerdich') reloadView($('#v-fuerdich'), () => { recs.slice(0, fyIdx + 2).forEach(r => fySeen.add(r.it.id)); renderFY(); return recs.slice(0, 2).map(r => r.it) }, tmdbRecs);
   if (cur === 'suche'){ $('#results').scrollTo({top:0, behavior:'smooth'}); $('#q').focus() }
   if (cur === 'profil') $('#v-profil .scrollv').scrollTo({top:0, behavior:'smooth'});
 });
@@ -3615,7 +3757,11 @@ startReady.then(() => {
 /* Als App installierbar (Startbildschirm), offline-fähig */
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 loadPool();
-Promise.race([Promise.all([tmReady, pplLoaded]), new Promise(r => setTimeout(r, 350))]).then(route);
+Promise.race([Promise.all([tmReady, pplLoaded]), new Promise(r => setTimeout(r, 350))]).then(route).then(() => {
+  // erste Ansicht steht (mit Cover, höchstens kurz warten) → die Start-Animation darf in die App hineinfliegen
+  const img = $('.view.on .poster');
+  Promise.race([img?.decode ? img.decode().catch(() => {}) : null, new Promise(r => setTimeout(r, 500))]).then(() => setTimeout(() => window.fsShown?.(), 60));
+});
 loadTrending(); loadFresh(); loadHype();
 setTimeout(() => loadTmdbNos().catch(() => {}), 4000);
 setTimeout(() => loadPeople().catch(() => {}), 2500);

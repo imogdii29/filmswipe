@@ -363,7 +363,6 @@ img{-webkit-user-drag:none;user-select:none}
 #nav a.on svg{color:var(--loved)}
 #nav a.on .tf{fill:currentColor;fill-opacity:.9}
 #nav a.on .ti path:not(.tf),#nav a.on .ti circle:not(.tf){stroke:currentColor}
-#nav a[data-v="fuerdich"].on .ti path[fill]{fill:#2a1210;stroke:#2a1210}
 #nav a:active .ti{transform:scale(.88)}
 .acts{justify-content:space-between;padding:10px 14px 8px}
 .act svg,.act .emo{transition:transform .18s cubic-bezier(.2,.8,.2,1)}
@@ -546,26 +545,23 @@ input.fin:focus{border-color:#ffffff40}
 .rspin.on{opacity:1;transform:scale(1);animation:spin .7s linear infinite}
 @keyframes spin{to{rotate:360deg}}
 .view{position:absolute}
-#v-fuerdich .fy{transition:transform .22s cubic-bezier(.4,0,1,1),opacity .2s ease}
-#v-fuerdich.out .fy{transform:scale(.88);opacity:0}
-#v-fuerdich.in .fy{animation:vin .5s cubic-bezier(.2,.9,.25,1.1)}
+/* Neuladen: nur Blenden und ein paar Pixel Aufsteigen. Kein Skalieren, davon zittert die Schrift */
+#v-fuerdich.out .fy{opacity:0;transition:opacity .24s ease}
+#v-fuerdich.in .fy{animation:fyin .5s cubic-bezier(.2,.7,.2,1)}
+@keyframes fyin{from{transform:translate3d(0,14px,0);opacity:0}to{transform:none;opacity:1}}
 .fyc .in{transform-origin:50% 0;will-change:transform,opacity}
 
 /* Popcorn-Lade-Kreis */
 .rspin{width:78px;height:78px;margin-left:-39px;top:calc(50% - 60px);border:0;border-radius:0}
-.rspin.on{animation:spin 2.4s linear infinite}
+.rspin{animation:spin 1.5s linear infinite paused;will-change:transform,rotate}      /* dreht als Ganzes; beim Ausblenden hält er an, statt zurückzuspringen */
+.rspin.on{animation:spin 1.5s linear infinite}
 .rspin svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 2px 6px #0009)}
-.rspin .pk{animation:pkfade .8s linear infinite}
-@keyframes pkfade{0%{opacity:1}100%{opacity:.4}}
 .rspin{width:112px;height:112px;margin-left:-56px;top:calc(50% - 76px)}
 
 
 /* ---- v20 ---- */
 /* Popcorn */
-.rspin .pk{animation:pkfade .8s linear infinite}
 .rspin svg{filter:drop-shadow(0 2px 4px #0007)}
-@keyframes pkfade{0%{opacity:1;transform:scale(1.12)}100%{opacity:.5;transform:scale(.9)}}
-.rspin .pk{transform-box:fill-box;transform-origin:center}
 /* Login */
 .auth{z-index:45;background:radial-gradient(120% 80% at 50% 0%,#3a1d22 0%,#0f0d0e 60%);transition:opacity .3s ease}
 .auth.gone{opacity:0}
@@ -661,6 +657,10 @@ input.fin:focus{border-color:#ffffff40}
 #nav.dragging a.on .ti path:not(.tf),#nav.dragging a.on .ti circle:not(.tf){stroke:currentColor}
 #nav a.hov{color:var(--loved)}
 #nav a.hov .ti{transform:scale(1.2)}
+/* „Für dich“: farbiger Popcorn-Eimer; auf den anderen Tabs grau wie die übrigen Symbole */
+#nav .ti.pcorn{width:30px;height:30px;margin:-3px 0 -1px;overflow:visible;stroke:none;filter:grayscale(1) brightness(.8);opacity:.75;transition:transform .4s cubic-bezier(.3,1.6,.5,1),filter .25s,opacity .25s}
+#nav a.on .ti.pcorn,#nav a.hov .ti.pcorn{filter:none;opacity:1}
+#nav.dragging a.on:not(.hov) .ti.pcorn{filter:grayscale(1) brightness(.8);opacity:.75}
 #nav a.hov .tf{fill:currentColor;fill-opacity:.9}
 #nav a:active .ti{transform:scale(.9)}
 #nav.press a.hov .ti{transform:scale(1.2)}
@@ -766,9 +766,9 @@ input.fin:focus{border-color:#ffffff40}
 .fopts button.on{background:var(--ink);border-color:var(--ink)}
 .fcount{display:none}
 
-/* ---- v31: Ticket-Schnipsel ---- */
-.tbit{position:fixed;width:6px;height:4px;border-radius:1px;background:var(--loved);pointer-events:none;z-index:60}
-.tbit:nth-of-type(2n){background:#ffd2cc;width:4px;height:5px}
+/* ---- Popcorn, das beim Neuladen von „Für dich“ aus dem Eimer schießt ---- */
+.popk{position:fixed;z-index:60;pointer-events:none;will-change:transform,opacity;filter:drop-shadow(0 1px 2px #0008)}
+.popk svg{width:100%;height:100%;overflow:visible}
 
 /* ---- v31: Für dich – Like, Kommentare, Teilen ---- */
 .side{gap:12px}
@@ -943,7 +943,7 @@ img.fin{animation:imgin .28s ease}
 .prow2 a.jwgo{padding:0 12px}
 
 /* ---- v38: Anbieter nur als Logos neben dem Titel, kein Nachfedern beim Neuladen ---- */
-#v-entdecken.in .deck,#v-fuerdich.in .fy{animation:vin .45s cubic-bezier(.2,.8,.2,1)}
+#v-entdecken.in .deck{animation:vin .45s cubic-bezier(.2,.8,.2,1)}
 #v-entdecken.in .acts{animation:vin .45s cubic-bezier(.2,.8,.2,1) .05s backwards}
 .tline{display:flex;align-items:flex-start;gap:10px}
 .tline .ttl{flex:1;min-width:0}
@@ -1277,7 +1277,7 @@ img.fin{animation:imgin .28s ease}
 .dfade{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none}
 .dfade i{position:absolute;left:0;right:0;top:0;height:var(--hh);background:linear-gradient(180deg,#0f0d0e55 0%,transparent 22%)}
 .dfade b{position:absolute;inset:0;background:linear-gradient(180deg,transparent 42%,#0f0d0ecc 74%,var(--bg) 100%) 0 0/100% var(--hh) no-repeat,linear-gradient(var(--bg),var(--bg)) 0 calc(var(--hh) - 1px)/100% 100% no-repeat}
-.dsharp{position:absolute;inset:0;background:center/cover}
+.dghost .dsharp{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .det.zin .dbox{background:transparent}
 .det.zin .dhimg,.det.zin .dhbg,.det.zin .dhero::after{visibility:hidden}
 .det.zout .dghost,.det.zout .dfade{z-index:9}
@@ -1340,7 +1340,7 @@ img.fin{animation:imgin .28s ease}
 :root{--navb:max(8px,calc(var(--safe-b) - 16px));--navs:calc(var(--navh) + var(--navb))}
 html{background:var(--bg)}
 #app{height:var(--apph,100dvh)}
-.splash{bottom:auto;height:var(--apph,100dvh)}
+.splash{position:absolute;bottom:auto;height:var(--apph,100dvh)}
 #nav{position:absolute;left:0;right:0;bottom:0;z-index:10;pointer-events:none;height:var(--navs);padding-bottom:var(--navb)}
 #nav::before{bottom:var(--navb)}
 #nav a{pointer-events:auto}
@@ -1391,3 +1391,45 @@ html{background:var(--bg)}
 .qdel{flex:none;width:44px;height:44px;margin-right:-12px;display:grid;place-items:center;color:var(--mut)}
 .qdel svg{width:17px;height:17px}
 .qnone{text-align:center;margin-top:40px}
+/* ---- Film-Fenster: Besetzung lädt in fester Größe, Poster ohne Ruck, nach rechts wegwischen ---- */
+.det .dbox{touch-action:pan-y}
+.dcast,.drow{touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none}
+.dcast{min-height:114px}
+.dcast span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dcast.wait{overflow:hidden}
+.dcast.wait span{height:11px;width:52px;margin:0 auto;border-radius:6px}
+.pskel{display:block!important}
+.pskel i{display:block;height:13px;margin:5px 0 10px;border-radius:7px}
+.pskel i:last-child{width:60%}
+.dhimg.pre{background:center 18%/cover no-repeat}
+.dhimg.pre img.ld{transition:opacity .15s}
+.dhimg.pre img.ld:not(.ok){opacity:0;animation:none}
+.dhero.ready:not(.hq) .dhimg.pre{background:none!important}
+.det.closing .dbox{transform:translate(var(--cx,0px),40px)!important}
+.det.pop.closing .dbox{transform:translate(var(--cx,0px),24px) scale(.92)!important}
+
+/* ---- Trailer: Play-Button mitten auf dem Banner, das Video erscheint an derselben Stelle ---- */
+.dtr{position:absolute;left:50%;top:38%;z-index:2;display:grid;place-items:center;width:66px;height:66px;margin:-33px 0 0 -33px;border-radius:50%;color:#fff;background:rgba(20,17,18,.42);backdrop-filter:blur(14px) saturate(1.6);-webkit-backdrop-filter:blur(14px) saturate(1.6);border:1px solid rgba(255,255,255,.28);box-shadow:0 8px 30px #0007;transition:transform .2s ease,opacity .3s ease;animation:dtrin .4s cubic-bezier(.2,.8,.2,1) .3s backwards}
+.dtr[hidden]{display:none}
+.dtr svg{width:32px;height:32px}
+.dtr svg path{fill:#fff;stroke:none}
+.dtr:active{transform:scale(.9)}
+@keyframes dtrin{from{opacity:0;transform:scale(.8)}}
+.dtr::after{content:'';position:absolute;inset:-5px;border-radius:50%;border:3px solid transparent;border-top-color:#fff;opacity:0;transition:opacity .2s}
+.dhero.play:not(.show) .dtr::after{opacity:1;animation:spin .8s linear infinite}      /* Video lädt */
+.dhero.show .dtr{opacity:0;pointer-events:none}
+.dtx{position:absolute;left:12px;top:calc(12px + var(--safe-t));z-index:2;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;color:#fff;background:rgba(40,36,38,.6);backdrop-filter:blur(16px) saturate(1.6);-webkit-backdrop-filter:blur(16px) saturate(1.6);border:1px solid rgba(255,255,255,.1);opacity:0;pointer-events:none;transition:opacity .3s ease}
+.dtx svg{width:18px;height:18px}
+.det.pop .dtx{top:12px}
+.dhero.show .dtx{opacity:1;pointer-events:auto}
+/* gleiche Höhe wie vorher, wächst nur, wenn Titel und Knöpfe sonst keinen Platz hätten */
+.det .dhero.play{display:flex;flex-direction:column;height:auto;min-height:clamp(420px,68vh,640px);max-height:none;padding-top:calc(60px + var(--safe-t))}
+.det.pop .dhero.play{height:auto;min-height:max(300px,min(52vh,420px));padding-top:60px}
+.dhimg{transition:opacity .45s ease}
+.dhero.show .dhimg{opacity:0}
+.dtv{position:relative;z-index:1;flex:none;aspect-ratio:16/9;min-height:200px;width:100%;margin:auto 0;background:#000;opacity:0;pointer-events:none;transition:opacity .45s ease}
+.dhero.show .dtv{opacity:1;pointer-events:auto}
+.dtv iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.dtv p{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;margin:0;font-size:14px;color:#ffffffb3}
+.dtv a{color:#fff;font-weight:600;text-decoration:none;padding:9px 16px;border-radius:99px;background:rgba(255,255,255,.14)}
+.dhero.play .dhtxt{position:relative;padding-top:12px}
