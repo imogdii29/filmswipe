@@ -1389,23 +1389,26 @@ html{background:var(--bg)}
 .dtr:active{transform:scale(.9)}
 @keyframes dtrin{from{opacity:0;transform:scale(.8)}}
 .dtr::after{content:'';position:absolute;inset:-5px;border-radius:50%;border:3px solid transparent;border-top-color:#fff;opacity:0;transition:opacity .2s}
-.dhero.play:not(.show) .dtr::after{opacity:1;animation:spin .8s linear infinite}      /* Video lädt */
+.dtr svg{transition:opacity .2s}
+.dtr.wait svg{opacity:.35}
+.dtr.none{opacity:0;pointer-events:none}
+.dtr.wait::after,.dhero.play:not(.show) .dtr::after{opacity:1;animation:spin .8s linear infinite}      /* Video lädt */
 .dhero.show .dtr{opacity:0;pointer-events:none}
-.dtx{position:absolute;left:12px;top:calc(12px + var(--safe-t));z-index:2;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;color:#fff;background:rgba(40,36,38,.6);backdrop-filter:blur(16px) saturate(1.6);-webkit-backdrop-filter:blur(16px) saturate(1.6);border:1px solid rgba(255,255,255,.1);opacity:0;pointer-events:none;transition:opacity .3s ease}
-.dtx svg{width:18px;height:18px}
-.det.pop .dtx{top:12px}
-.dhero.show .dtx{opacity:1;pointer-events:auto}
+.dtx{position:absolute;left:50%;top:calc(100% + 10px);display:grid;place-items:center;width:40px;height:40px;margin-left:-20px;border-radius:50%;color:#fff;background:rgba(40,36,38,.6);backdrop-filter:blur(16px) saturate(1.6);-webkit-backdrop-filter:blur(16px) saturate(1.6);border:1px solid rgba(255,255,255,.14);transition:transform .15s}
+.dtx svg{width:20px;height:20px}
+.dtx:active{transform:scale(.9)}
+.dtvb{position:absolute;inset:0;background:#000}
 /* gleiche Höhe wie vorher, wächst nur, wenn Titel und Knöpfe sonst keinen Platz hätten */
 .det .dhero.play{display:flex;flex-direction:column;height:auto;min-height:clamp(420px,68vh,640px);max-height:none;padding-top:calc(60px + var(--safe-t))}
 .det.pop .dhero.play{height:auto;min-height:max(300px,min(52vh,420px));padding-top:60px}
 .dhimg{transition:opacity .45s ease}
 .dhero.show .dhimg{opacity:0}
-.dtv{position:relative;z-index:1;flex:none;aspect-ratio:16/9;min-height:200px;width:100%;margin:auto 0;background:#000;opacity:0;pointer-events:none;transition:opacity .45s ease}
+.dtv{position:relative;z-index:2;flex:none;aspect-ratio:16/9;min-height:200px;width:100%;margin:auto 0;background:#000;opacity:0;pointer-events:none;transition:opacity .45s ease}
 .dhero.show .dtv{opacity:1;pointer-events:auto}
 .dtv iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 .dtv p{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;margin:0;font-size:14px;color:#ffffffb3}
 .dtv a{color:#fff;font-weight:600;text-decoration:none;padding:9px 16px;border-radius:99px;background:rgba(255,255,255,.14)}
-.dhero.play .dhtxt{position:relative;padding-top:36px}      /* Platz zum Wegtippen unter dem Video */
+.dhero.play .dhtxt{position:relative;padding-top:62px}      /* Platz für das X unter dem Video */
 
 /* ---- „Für dich“: oben hinter Uhrzeit und Akku sauber schwarz statt verschwommenem Hintergrundbild ---- */
 #v-fuerdich::before{content:'';position:absolute;z-index:4;left:0;right:0;top:0;height:calc(var(--safe-t) + 64px);pointer-events:none;background:linear-gradient(180deg,var(--bg) var(--safe-t),rgba(15,13,14,.6) calc(var(--safe-t) + 26px),transparent)}
@@ -1479,10 +1482,23 @@ html{background:var(--bg)}
 .pvall:active,.pvb:active{transform:scale(.92)}
 @media (hover:hover) and (pointer:fine){.pvrow{flex-wrap:wrap}}
 
-/* ---- Profil bearbeiten: das Plus kommt erst beim langen Drücken, dann überall gleichzeitig ---- */
+/* ---- Profil bearbeiten: das Plus kommt erst beim langen Drücken (nur dort) oder mit dem Stift unter dem Zahnrad (überall) ---- */
+.gedit{top:calc(62px + var(--safe-t))}
+.gedit:active{transform:scale(.92)}
+.gedit:active svg{transform:none}
+.gedit svg+svg,.gedit.on svg:first-child{display:none}
+.gedit.on svg+svg{display:block}
+.gedit.on{background:#fff;color:#111}
 .prof :is(.favs,.gchips,.subside):not(.edit)>:is(.fadd,.gadd,.sframe.add):not(:only-child){display:none}
-.edit>:is(.gadd,.sframe.add){animation:fxin .26s cubic-bezier(.3,1.4,.5,1)}
-.favs.mv .fcard{transition:translate .32s cubic-bezier(.2,.8,.2,1),rotate .32s cubic-bezier(.2,.8,.2,1),scale .32s cubic-bezier(.2,.8,.2,1)}
+.edit>:is(.fadd,.gadd,.sframe.add):not(:only-child){animation:fxin .26s cubic-bezier(.3,1.4,.5,1)}
+/* Das Plus schwebt dazu, statt Platz zu nehmen: nichts anderes bewegt sich von seiner Stelle */
+.fcard.fadd:not(:only-child){justify-items:end;padding:0 5px 0 0}
+.fcard.fadd:not(:only-child) svg{width:16px;height:16px}
+/* Abos: immer drei in einer Reihe. Das Plus sitzt auf dem nächsten freien Platz (Prozente im Rand zählen ab der Breite, so stimmt auch die zweite Reihe) */
+.prof .subside{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;width:100%;max-width:122px}
+.prof .sframe{width:100%;height:auto;aspect-ratio:1}
+.prof .sframe.add:not(:only-child){position:absolute;z-index:2;top:0;width:calc((100% - 14px)/3);left:calc(var(--c)*(100% + 7px)/3);margin-top:calc(var(--r)*(100% + 7px)/3)}
+.prof .gadd:not(:only-child){position:absolute;z-index:2;width:28px;height:28px;min-height:0;padding:0;gap:0;justify-content:center;background:rgba(26,23,24,.8)}
 .swrap{position:relative;flex:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .swrap img{pointer-events:none;-webkit-touch-callout:none}
 .swrap .fx{display:none;position:absolute;z-index:1;left:-7px;top:-7px;width:19px;height:19px;padding:0;border:0;border-radius:50%;place-items:center;background:rgba(118,114,116,.96);box-shadow:0 2px 6px #0008}

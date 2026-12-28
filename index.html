@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FilmSwipe">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=46">
-<link rel="icon" type="image/png" href="icons/favicon.png?v=46">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=47">
+<link rel="icon" type="image/png" href="icons/favicon.png?v=47">
 <meta http-equiv="Cache-Control" content="no-cache">
 <title>FilmSwipe</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,11 +20,11 @@
 <link rel="preconnect" href="https://upload.wikimedia.org">
 <link rel="preconnect" href="https://image.tmdb.org">
 <link rel="dns-prefetch" href="https://static.tvmaze.com">
-<link rel="stylesheet" href="style.css?v=46">
+<link rel="stylesheet" href="style.css?v=47">
 </head>
 <body>
 <div id="splash" class="splash" aria-hidden="true"></div>
-<script src="splash.js?v=46"></script>
+<script src="splash.js?v=47"></script>
 <div id="app">
   <main id="views">
     <!-- Filme bewerten (Unterseite vom Profil) -->
@@ -72,6 +72,7 @@
         <div class="hero">
           <div id="mosaic" class="mosaic" aria-hidden="true"></div>
           <button id="setbtn" class="gear" aria-label="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+          <button id="editbtn" class="gear gedit" aria-label="Profil bearbeiten" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
           <div class="hin">
             <div class="avrow"><div id="subs" class="subside"></div>
             <label class="avatar" id="avwrap" title="Profilbild ändern">
@@ -187,7 +188,7 @@
 <script>
 /* App-Dateien der Reihe nach starten – auf dem iPhone erst, wenn die Start-Animation durch ist (splash.js: fsCalm) */
 {
-  const files = ['config.js?v=46', 'catalog.js?v=46', 'data/pool.js?v=46', 'app.js?v=46'];
+  const files = ['config.js?v=47', 'catalog.js?v=47', 'data/pool.js?v=47', 'app.js?v=47'];
   if (window.fsCalm) files.forEach(f => { const l = document.createElement('link'); l.rel = 'preload'; l.as = 'script'; l.href = f; document.head.append(l) });
   Promise.resolve(window.fsCalm).then(() => files.forEach((f, i) => {
     const s = document.createElement('script'); s.src = f; s.async = false;

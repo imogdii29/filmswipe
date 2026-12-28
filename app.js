@@ -468,6 +468,7 @@ const catKeys = new Set(CATALOG.map(c => norm(c.o)+'|'+c.y));
 const dupOfCatalog = x => [x.y, x.y-1, x.y+1].some(y => catKeys.has(norm(x.o)+'|'+y)) || CATALOG.some(c => norm(c.t) === norm(x.t) && Math.abs(c.y-(x.y||0)) <= 1);
 async function tmdbId(it){
   if (it.tmdb) return it.tmdb;
+  const own = /^tmdb:(?:movie|tv):(\d+)$/.exec(it.id); if (own) return +own[1];
   const c = TM['id:'+it.id]; if (c !== undefined && c !== null) return c;
   const tv = it.k === 'tv';
   if (it.id.startsWith('wd:')){
@@ -475,11 +476,18 @@ async function tmdbId(it){
       const j = await (await fetch(`${WD}/w/api.php?action=wbgetclaims&entity=${it.id.slice(3)}&property=${tv ? 'P4983' : 'P4947'}&format=json&origin=*`)).json();
       const v = Object.values(j.claims||{})[0]?.[0]?.mainsnak?.datavalue?.value;
       if (v){ TM['id:'+it.id] = +v; saveTM(); return +v }
+      const f = await tmdb('/find/' + it.id.slice(3), {external_source:'wikidata_id'}), w = (tv ? f.tv_results : f.movie_results)?.[0]?.id;
+      if (w){ TM['id:'+it.id] = w; saveTM(); return w }
     }catch{}
   }
-  const j = await tmdb(tv ? '/search/tv' : '/search/movie', tv ? {query:it.o||it.t, first_air_date_year:it.y} : {query:it.o||it.t, year:it.y});
-  const id = j.results?.[0]?.id || null;
-  TM['id:'+it.id] = id; saveTM(); return id;
+  // erst mit Jahr, dann ohne (Quellen liegen manchmal ein Jahr auseinander) – ohne Jahr zählt nur derselbe Titel
+  const names = [...new Set([it.o, it.t].filter(Boolean))], keys = names.map(norm).filter(Boolean), yr = x => +(x.release_date || x.first_air_date || '').slice(0, 4);
+  for (const y of it.y ? [it.y, 0] : [0]) for (const query of names){
+    const l = (await tmdb(tv ? '/search/tv' : '/search/movie', {query, ...(y ? {[tv ? 'first_air_date_year' : 'year']:y} : {})})).results || [];
+    const id = (l.find(x => [x.title, x.name, x.original_title, x.original_name].some(n => n && keys.includes(norm(n))) && (!it.y || Math.abs(yr(x) - it.y) <= 1)) || (y ? l[0] : null))?.id;
+    if (id){ TM['id:'+it.id] = id; saveTM(); return id }
+  }
+  return null;
 }
 /* Wo läuft der Film? Ohne Schlüssel direkt bei JustWatch (Deutschland), mit Links in die Apps.
    Dazu die komplette Besetzung mit Rollen. */
@@ -2487,26 +2495,38 @@ let detRate = null;                             // offen, solange die Bewertungs
 /* ---------- Trailer ----------
    Welche es gibt, weiß TMDB; abgespielt wird im offiziellen YouTube-Player. YouTube wird erst beim Antippen geladen, vorher geht nichts dorthin.
    Das Poster bleibt stehen, bis das Video wirklich läuft, dann blendet es an derselben Stelle ein. Über dem Player liegt nichts von uns (YouTube-Regel). */
+/* gespeicherte Antwort; „keiner da“ gilt nur einen Tag (v2: auch in der Originalsprache gesucht) */
+const trKnown = it => { const c = TM['v:' + it.id]; return c && (c.list.length || c.v === 2) && Date.now() - c.at < (c.list.length ? 7 : 1) * 864e5 ? c.list : null };
 async function trailers(it){
-  const key = 'v:' + it.id, c = TM[key];
-  if (c && Date.now() - c.at < (c.list.length ? 7 : 1) * 864e5) return c.list;
+  const known = trKnown(it); if (known) return known;
   if (!S.key) return [];
-  const id = await tmdbId(it); if (!id) return [];
-  const j = await tmdb(`/${it.k === 'tv' ? 'tv' : 'movie'}/${id}/videos`, {include_video_language:'de,en,null'});
-  // richtiger Trailer vor Teaser, Deutsch vor Englisch, offizielle zuerst; Sonderfassungen und spätere Staffeln nach hinten
+  // kurzer Aussetzer im Netz → gleich nochmal, sonst fehlt der Play-Button, obwohl es einen Trailer gibt
+  const get = async f => { for (let n = 0; ; n++) try{ return await f() }catch(e){ if (/TMDB 404/.test(e.message)) return null; if (n > 1) throw e; await new Promise(r => setTimeout(r, 500 + n * 1200)) } };
+  const id = await get(() => tmdbId(it)), base = `/${it.k === 'tv' ? 'tv' : 'movie'}/${id}`;
+  const vids = async (lang, path = base) => (await get(() => tmdb(path + '/videos', {include_video_language:lang})))?.results || [];      // höchstens 5 Sprachen auf einmal, den Rest lässt TMDB still weg
+  const d = id && await get(() => tmdb(base, {append_to_response:'videos', include_video_language:'de,en,null'})), orig = d?.original_language || 'en';
+  const main = v => !v.iso_639_1 || v.iso_639_1 === 'de' || v.iso_639_1 === 'en' || v.iso_639_1 === orig;
+  // richtiger Trailer vor Teaser, Deutsch vor Originalsprache und Englisch, offizielle zuerst; Sonderfassungen und spätere Staffeln nach hinten
   const pts = v => (v.type === 'Trailer' ? 4 : 0) + (v.iso_639_1 === 'de' ? 3 : 0) + (v.official ? 1 : 0)
     - (/audiodes|audio desc|gebärden|sign language|red ?band|tv.?spot|imax|re.?release|anniversary|jubiläum/i.test(v.name) ? 3 : 0) - (/(staffel|season)\s*0*([2-9]|\d\d)\b/i.test(v.name) ? 1.5 : 0);
-  const list = (j.results || []).filter(v => v.site === 'YouTube' && /^(Trailer|Teaser)$/.test(v.type) && /^[\w-]{11}$/.test(v.key))
-    .map(v => ({key:v.key, p:pts(v)})).sort((a, b) => b.p - a.p).slice(0, 4).map(v => v.key);
-  TM[key] = {at:Date.now(), list}; saveTM();
+  const pick = l => { const all = (l || []).filter(v => v.site === 'YouTube' && /^(Trailer|Teaser)$/.test(v.type) && /^[\w-]{11}$/.test(v.key)), m = all.filter(main);
+    return (m.length ? m : all).map(v => ({key:v.key, p:pts(v)})).sort((a, b) => b.p - a.p).slice(0, 4).map(v => v.key) };      // andere Sprachen nur, wenn es sonst keinen gibt
+  // Deutsch und Englisch → Originalsprache → bei Serien an der ersten Staffel → irgendeine andere Sprache
+  let list = pick(d?.videos?.results);
+  if (d && !list.length && orig !== 'de' && orig !== 'en') list = pick(await vids(orig));
+  if (d && !list.length && it.k === 'tv') list = pick(await vids('de,en,null,' + orig, base + '/season/1'));
+  if (d && !list.length) list = pick((await Promise.all(['es,fr,it,pt,tr', 'ja,ko,zh,hi,ru', 'pl,nl,ar,sv,uk'].map(l => vids(l)))).flat());
+  TM['v:' + it.id] = {at:Date.now(), list, v:2}; saveTM();
   return list;
 }
 const YT = 'https://www.youtube-nocookie.com';
 let TV = null;                                           // laufender Trailer: {hero, list, i, f = Player}
 function trailerOn(hero, list){
   trailerOff();
-  const b = document.createElement('div'); b.className = 'dtv'; hero.querySelector('.dhtxt').before(b);
-  hero.classList.add('play'); TV = {hero, list, i:0, b}; tvLoad();
+  const w = document.createElement('div'); w.className = 'dtv';                 // Video und darunter das X zurück zum Poster, beide kommen und gehen zusammen
+  w.innerHTML = '<div class="dtvb"></div><button class="dtx" data-trailer aria-label="Zurück zum Poster"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg></button>';
+  hero.querySelector('.dhtxt').before(w);
+  hero.classList.add('play'); TV = {hero, list, i:0, w, b:w.firstChild}; tvLoad();
 }
 /* Video läuft → aus dem Unsichtbaren einblenden, das Poster verschwindet dahinter */
 function tvShow(t){
@@ -2538,9 +2558,9 @@ addEventListener('message', e => {
 });
 function trailerOff(){
   const t = TV; if (!t) return; TV = null;
-  const b = t.b, seen = t.hero.classList.contains('show');
-  t.hero.classList.remove('show'); b.replaceChildren();      // Ton sofort aus
-  const end = () => { b.remove(); if (TV?.hero !== t.hero) t.hero.classList.remove('play') };
+  const seen = t.hero.classList.contains('show');
+  t.hero.classList.remove('show'); t.b.replaceChildren();      // Ton sofort aus
+  const end = () => { t.w.remove(); if (TV?.hero !== t.hero) t.hero.classList.remove('play') };
   if (seen && t.hero.isConnected) setTimeout(end, 350); else end();
 }
 async function openDetail(it, from, pop){
@@ -2572,8 +2592,7 @@ async function openDetail(it, from, pop){
     return `<button class="dx" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <div class="dhero" data-drag>
         <div class="dhbg"></div><div class="dhimg">${posterSlot(it, 'poster', 'xl')}</div>
-        <button class="dtr" data-trailer aria-label="Trailer abspielen" hidden><svg viewBox="0 0 24 24"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.6-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6z"/></svg></button>
-        <button class="dtx" data-trailer aria-label="Zurück zum Poster"><svg viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></svg></button>
+        <button class="dtr" data-trailer aria-label="Trailer abspielen"><svg viewBox="0 0 24 24"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.6-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6z"/></svg></button>
         <div class="dhtxt">
           <div class="dkick">${isNew(it)?'<span class="tag neu">Neu</span>':''}${esc(typeName(it))} · ${esc(it.y||'')}${(it.g||[]).length ? ' · ' + it.g.slice(0,2).map(esc).join(', ') : ''}</div>
           <h3 id="dett">${esc(it.t)}</h3>
@@ -2590,6 +2609,24 @@ async function openDetail(it, from, pop){
       </div>`;
   };
   const box = $('#detc');
+  /* Der Play-Button ist sofort da und lädt, solange gesucht wird. Gibt es keinen Trailer, verschwindet er. Schon beim Laden angetippt → startet, sobald er gefunden ist.
+     Ohne Netz bleibt er stehen und sucht beim Antippen nochmal */
+  let tvWant = false, tvBusy = false;
+  const tvFind = async tap => {
+    if (tap) tvWant = true;
+    if (tvBusy) return;
+    const b = box.querySelector('.dtr'), now = trKnown(it);
+    if (now){ tvList = now; b.hidden = !now.length; return }
+    tvBusy = true; b.classList.add('wait'); b.setAttribute('aria-busy', 'true');
+    const l = await trailers(it).catch(() => null);
+    tvBusy = false; if (!b.isConnected || detIt !== it) return;
+    b.classList.remove('wait'); b.removeAttribute('aria-busy');
+    if (!l){ tvWant = false; return }
+    tvList = l;
+    if (!l.length){ b.classList.add('none'); setTimeout(() => b.hidden = true, 260) }
+    else if (tvWant && !TV) trailerOn(box.querySelector('.dhero'), l);
+    tvWant = false;
+  };
   const paint = () => { trailerOff(); box.innerHTML = draw(); fillPosters(box); setupHero(box); syncMid() };
   /* Nachgeladenes nur unten einsetzen – das große Poster bleibt unberührt stehen */
   const paintMid = () => {
@@ -2622,12 +2659,7 @@ async function openDetail(it, from, pop){
   };
   box.onclick = e => {
     if (e.target.closest('[data-close]')) return closeDetail();
-    if (e.target.closest('[data-trailer]')) return TV ? trailerOff() : trailerOn(box.querySelector('.dhero'), tvList);
-    // Trailer läuft: ein Tipp in den freien Streifen über oder unter dem Video holt das Poster zurück (Titel und Knöpfe darunter nicht)
-    if (TV?.hero.classList.contains('show') && e.target.closest('.dhero') && !e.target.closest('.dtv,button,a')){
-      const v = TV.b.getBoundingClientRect(), k = box.querySelector('.dkick').getBoundingClientRect();
-      if (e.clientY < v.top || (e.clientY > v.bottom && e.clientY < k.top)) return trailerOff();
-    }
+    if (e.target.closest('[data-trailer]')) return TV ? trailerOff() : tvList.length ? trailerOn(box.querySelector('.dhero'), tvList) : tvFind(true);
     if (e.target.closest('[data-rateopen]')) return setRate(true);
     if (e.target.closest('[data-addwl]')){ setLike(it, true); drawStatus(); return likeChanged(it) }
     if (e.target.closest('[data-unwl]')) return askUnlike(it, () => { if (cur === 'profil' && detIt === it) closeDetail(); else if (detIt === it) drawStatus() });
@@ -2647,7 +2679,7 @@ async function openDetail(it, from, pop){
     if (next) afterRate(it, next);
   };
   paint();
-  trailers(it).then(l => { if (detIt === it && l.length){ tvList = l; box.querySelector('.dtr').hidden = false } }).catch(() => {});
+  tvFind();
   const det = $('#det'), dbox = $('#det .dbox');
   dbox.scrollTop = 0; dragReset();
   /* Unter dem großen Poster liegt schon die kleine Fassung, die man gerade angetippt hat: gleicher Ausschnitt, also kein Ruck, wenn das scharfe Bild da ist */
@@ -3146,17 +3178,19 @@ function renderFavRow(f){
 }
 /* Kartenfächer zum Durchwischen: p = welche Karte in der Mitte liegt. Ab 3 Karten geht es im Kreis, die äußerste wandert dabei hinter den anderen auf die andere Seite */
 const FAN = {favs:{p:0}, favS:{p:0}};
-const fanCards = f => { const b = $(FAVK[f].box), c = [...b.children]; return b.classList.contains('edit') || c.length < 2 ? c : c.filter(x => !x.classList.contains('fadd')) };
+const fanCards = f => { const b = $(FAVK[f].box), c = [...b.children]; return c.length < 2 ? c : c.filter(x => !x.classList.contains('fadd')) };
 function fanLay(f){
-  const F = FAN[f], c = fanCards(f), n = c.length, loop = n > 2, L = Math.floor((n - 1) / 2), R = n - 1 - L; if (!n) return;
+  const F = FAN[f], c = fanCards(f), n = c.length, loop = n > 2, L = Math.floor(n / 2), R = n - 1 - L, plus = $(FAVK[f].box).querySelector('.fadd'); if (!n) return;
   if (!F.on && !loop) F.p = Math.max(0, Math.min(n - 1, F.p));
+  const put = (el, x, d, z) => { el.style.cssText = `--o:${x.toFixed(3)};--a:${d.toFixed(3)};--y:${(x * x * 2.5 + Math.abs(x) * 2).toFixed(2)}%;z-index:${z || 50 - Math.round(d * 10) - (x > 0)}`; el.classList.toggle('r', x > 0) };
   c.forEach((el, i) => {
     let o = i - F.p, x = o, d = Math.abs(o), z = 0;
     if (loop){ o = ((o + L) % n + n) % n - L; x = o; d = Math.abs(o);
       if (o > R){ const k = o - R; x = R - (R + L) * k; d = R + (L - R) * k + Math.sin(k * Math.PI) * .8; z = 1 } }
-    el.style.cssText = `--o:${x.toFixed(3)};--a:${d.toFixed(3)};--y:${(x * x * 2.5 + Math.abs(x) * 2).toFixed(2)}%;z-index:${z || 50 - Math.round(d * 10) - (x > 0)}`;
-    el.classList.toggle('r', x > 0);
+    put(el, x, d, z);
   });
+  // Das Plus wischt nicht mit: es liegt immer ganz rechts außen, die Filme bleiben dabei, wo sie sind
+  if (plus && plus !== c[0]){ const x = loop ? R + 1 : n - F.p; put(plus, x, x) }
 }
 function fanGo(f, to, v){                                  // gleitet zur Karte und bleibt genau dort stehen, ohne Nachfedern
   const F = FAN[f]; let last = performance.now(); cancelAnimationFrame(F.raf);
@@ -3206,6 +3240,7 @@ function renderGenres(){
   const g = S.profile.favG || [], box = $('#genres');
   box.innerHTML = g.map(x => `<span class="gc top eitem gcol" style="--gc:${gCol(x)}">${esc(x)}<button class="fx" data-rm="${esc(x)}" aria-label="Entfernen">${MINUS}</button></span>`).join('')
     + (g.length < GEN_MAX ? `<button class="gadd">${PLUS}<span>${g.length ? '' : 'Genre'}</span></button>` : '');
+  gaddPlace();
 }
 const pickTile = it => `<button class="ftile" data-pick="${esc(it.id)}"><div class="gi">${posterSlot(it, 'gimg')}</div><span>${esc(it.t)}</span><small>${esc(it.y || '')}${it.k === 'tv' ? ' · Serie' : ''}</small></button>`;
 function openFavPicker(f){
@@ -3234,23 +3269,29 @@ function openFavPicker(f){
       touchP(f); save(); dirty = true; closeFloat(); FAN[f].p = S.profile[f].indexOf(id); renderFavRow(f);      // die neue Karte liegt gleich in der Mitte
     }});
 }
-/* Bearbeiten wie auf dem iPhone-Homescreen: lange drücken → überall im Profil wackelt es, Minus entfernt, Plus fügt hinzu.
-   Gilt für Lieblingsfilme, Lieblingsserien, Lieblingsgenres und Abos zusammen. Ist ein Bereich noch leer, steht sein Plus immer da. */
-let EDON = false;
+/* Bearbeiten wie auf dem iPhone-Homescreen: Es wackelt, Minus entfernt, Plus fügt hinzu.
+   Lange drücken gilt nur für den Bereich unter dem Finger, der Stift unter dem Zahnrad für Filme, Serien, Genres und Abos zusammen. Ist ein Bereich noch leer, steht sein Plus immer da. */
 const EBOX = ['#favs', '#favser', '#genres', '#subs'];
-function setEdit(on){
-  if (on === EDON) return; EDON = on;
-  for (const q of EBOX) $(q).classList.toggle('edit', on);
-  for (const f in FAN){ const b = $(FAVK[f].box); b.classList.add('mv'); setTimeout(() => b.classList.remove('mv'), 340); if (FAN[f].p >= fanCards(f).length) FAN[f].p = 0; fanLay(f) }
+const anyEdit = () => EBOX.some(q => $(q).classList.contains('edit'));
+function setEdit(on, box){                               // mit box nur dieser Bereich, sonst alle
+  for (const q of EBOX) $(q).classList.toggle('edit', on && (!box || $(q) === box));
+  const all = on && !box, b = $('#editbtn'); b.classList.toggle('on', all); b.setAttribute('aria-pressed', all); b.setAttribute('aria-label', all ? 'Fertig' : 'Profil bearbeiten');
+  gaddPlace();
 }
-const anyEdit = () => EDON;
+$('#editbtn').onclick = () => setEdit(!$('#editbtn').classList.contains('on'));
+/* Das Genre-Plus schwebt neben dem letzten Genre, damit sich beim langen Drücken nichts verschiebt (kein Platz daneben → klein an dessen Ecke) */
+function gaddPlace(){
+  const b = $('#genres .gadd'), l = b?.previousElementSibling; if (!l || !$('#genres').classList.contains('edit')) return;
+  const x = l.offsetLeft + l.offsetWidth, fits = x + 7 + 28 <= l.offsetParent.clientWidth - 6, z = fits ? 28 : 22;
+  b.style.cssText = `width:${z}px;height:${z}px;left:${fits ? x + 7 : x - 13}px;top:${l.offsetTop + (fits ? (l.offsetHeight - z) / 2 : l.offsetHeight - 13)}px`;
+}
 function editable(box, onTap, onRemove){
   let t = 0, p = null, long = false;
   const stop = () => { clearTimeout(t); p = null };
   box.addEventListener('pointerdown', e => {
     long = false; if (box.classList.contains('edit') || !e.target.closest('.eitem')) return;
     p = {x:e.clientX, y:e.clientY};
-    clearTimeout(t); t = setTimeout(() => { long = true; p = null; setEdit(true); try{ navigator.vibrate?.(12) }catch{} }, 450);
+    clearTimeout(t); t = setTimeout(() => { long = true; p = null; setEdit(true, box); try{ navigator.vibrate?.(12) }catch{} }, 450);
   });
   box.addEventListener('pointermove', e => { if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) stop() });
   box.addEventListener('pointerup', stop); box.addEventListener('pointercancel', stop);
@@ -3264,7 +3305,7 @@ function editable(box, onTap, onRemove){
   });
 }
 // Tipp irgendwo anders → fertig mit Wackeln
-document.addEventListener('pointerdown', e => { if (EDON && !e.target.closest('.eitem,.fadd,.gadd,.sframe')) setEdit(false) }, true);
+document.addEventListener('pointerdown', e => { if (anyEdit() && !e.target.closest('#editbtn') && !e.target.closest('.eitem,.fadd,.gadd,.sframe')?.closest('.edit')) setEdit(false) }, true);
 for (const f of Object.keys(FAVK)) fanSwipe(f), editable($(FAVK[f].box), e => {
   if (e.target.closest('.fadd')) return openFavPicker(f);
   const x = e.target.closest('.fav'); if (x) openDetail(item(x.dataset.id), x);
@@ -3290,7 +3331,7 @@ const provLogo = x => 'https://image.tmdb.org/t/p/w154' + x.l;
 function renderSubs(){
   const s = S.profile.subs || [];
   $('#subs').innerHTML = s.map((id, i) => { const x = PROVIDERS.find(p => p.id === id); return x ? `<div class="swrap eitem"><button class="sframe on" data-i="${i}" title="${esc(x.n)}" aria-label="${esc(x.n)} ändern"><img src="${provLogo(x)}" alt=""></button><button class="fx" data-rm="${id}" aria-label="Entfernen">${MINUS}</button></div>` : '' }).join('')
-    + (s.length < SUB_MAX ? `<button class="sframe add" data-i="${s.length}" title="Abo hinzufügen" aria-label="Abo hinzufügen">${PLUS}</button>` : '');
+    + (s.length < SUB_MAX ? `<button class="sframe add" style="--c:${s.length % 3};--r:${Math.floor(s.length / 3)}" data-i="${s.length}" title="Abo hinzufügen" aria-label="Abo hinzufügen">${PLUS}</button>` : '');
 }
 /* Abos geändert: War bei „Für dich“ nach allen eigenen Abos gefiltert, zieht der Filter mit */
 function subsSet(s){
