@@ -11,6 +11,9 @@
     const p = document.createElement('div'); p.style.cssText = 'position:fixed;visibility:hidden;height:env(safe-area-inset-top,0px)'; document.documentElement.append(p);
     const inset = p.offsetHeight; p.remove();
     const full = inset > 0 && innerWidth < innerHeight && screen.height - innerHeight <= inset + 1 ? Math.max(screen.height, innerHeight) : 0;
+    /* iOS legt bei Startbildschirm-Apps selbst einen Weichzeichner über den oberen Rand, der bis etwa 38px unter die Insel reicht (WebKit-Fehler 301994).
+       Abschalten geht nicht, deshalb rutscht die Kopfzeile bei „Für dich“ darunter (style.css: --iob) */
+    document.documentElement.style.setProperty('--iob', inset > 0 ? '20px' : '0px');
     if (full) document.documentElement.style.setProperty('--apph', full + 'px'); else document.documentElement.style.removeProperty('--apph');
   };
   fit(); addEventListener('resize', fit); addEventListener('pageshow', fit); setTimeout(fit, 400);
@@ -26,7 +29,7 @@
 
   /* Läuft im Worker oder (ältere Handys) direkt auf der Seite – darf deshalb nichts von außen benutzen */
   function engine(cv, o, tell){
-    const {W, H, B, top, D, IN} = o, U = B / 200, left = (W - B) / 2;   // U = eine Einheit der Zeichnung (200 × 236)
+    const {W, H, B, top, D, IN, CUT} = o, U = B / 200, left = (W - B) / 2;   // U = eine Einheit der Zeichnung (200 × 236)
     const c = cv.getContext('2d');
     let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, r = (a, b) => a + rnd() * (b - a);
     const sheet = (w, h, k, draw) => { const q = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(Math.ceil(w * k), Math.ceil(h * k)) : Object.assign(document.createElement('canvas'), {width:Math.ceil(w * k), height:Math.ceil(h * k)}); const x = q.getContext('2d'); x.scale(k, k); x.lineCap = 'round'; draw(x); return q.transferToImageBitmap ? q.transferToImageBitmap() : q };      // fertiges Bild statt Leinwand: lässt sich viel schneller zeichnen
@@ -121,7 +124,8 @@
     /* Tempo der Hand in Bildbreiten pro Sekunde: zieht durch und lässt mit genau dem Tempo los, mit dem der Flug beginnt */
     const SUM = [0], M = 400, PACE = [[0, 1.5], [.55, 2.95], [1, V]];
     for (let i = 0; i < M; i++){ const u = (i + .5) / M; let k = 0; while (u > PACE[k + 1][0]) k++; const [a, p] = PACE[k], [b, q] = PACE[k + 1]; SUM.push(SUM[i] + p + (q - p) * ease((u - a) / (b - a))) }
-    const LEN = KN[KN.length - 1] / (SUM[M] / M), GO = IN + LEN, STOP = GO + air.hit * FT, WORD = STOP, TOT = STOP + 1.05;      // GO = losgelassen, STOP = Aufprall
+    const LEN = KN[KN.length - 1] / (SUM[M] / M), GO = IN + LEN, STOP = GO + air.hit * FT, WORD = STOP - .5, TOT = STOP + .1;      // GO = losgelassen, STOP = Aufprall. Die Schrift kommt schon im Flug und steht mit der Landung, dann geht es sofort hinein
+    const QUIET = (() => { const w = air.way, z = w[w.length - 1]; let i = w.length - 1; while (i > air.hit && Math.abs(w[i][0] - z[0]) + Math.abs(w[i][1] - z[1]) < .8 && Math.abs(w[i][2] - z[2]) < .006) i--; return GO + i * FT })();      // ab hier steht der Eimer still
     const run = t => { const u = Math.max(0, Math.min(1, (t - IN) / LEN)) * M, i = Math.min(M - 1, u | 0); return (SUM[i] + (SUM[i + 1] - SUM[i]) * (u - i)) / SUM[M] * KN[KN.length - 1] };
     const pose = t => {
       if (t > GO){
@@ -181,6 +185,7 @@
     };
 
     /* --- Bild --- Die Kamera ist am Anfang etwas näher dran und fährt weich zurück */
+    let TITLE = null;
     const cam = t => 1 + .14 * (1 - ease(t / (STOP + .3)));
     [...CORN, ...MID, ...BACK].forEach(q => { q.lo = sheet(60, 60, Z * .5, x => { x.imageSmoothingQuality = 'high'; x.drawImage(q, 0, 0, 60, 60) }) });   // kleine Fassung für kleine Stücke
     const draw = (t, d = 0, u = -1) => {                                          // d = Zeit seit dem letzten Rechenschritt: Alles wird genau für diesen Moment gezeichnet, sonst zittert es
@@ -204,40 +209,49 @@
       };
       const part = img => { c.setTransform(b.c * q, b.s * q, -b.s * q, b.c * q, ox + b.x * q, oy + b.y * q); c.drawImage(img, -MX, -MY, 200, 236) };
       const face = () => { if (u < 0) return part(front); c.setTransform(q, 0, 0, q, ox, oy); c.save(); frontArt(c); c.restore() };      // beim Hineinfliegen frisch gezeichnet, bleibt gestochen scharf
-      c.globalAlpha = Math.max(0, Math.min(1, (STOP + .5 - t) / .6)); far.forEach(piece); mid.forEach(piece); c.globalAlpha = 1;
+      c.globalAlpha = Math.max(0, Math.min(1, (STOP + .15 - t) / .6)); far.forEach(piece); mid.forEach(piece); c.globalAlpha = 1;
       const lift = Math.hypot(b.x - MX, b.y - MY), sh = Math.max(0, 1 - lift / 90);                                       // Schatten auf dem Boden: wird dichter, je näher er kommt
       if (sh){ c.globalAlpha = sh * sh; c.setTransform(q, 0, 0, q, ox + (MX + (b.x - MX) * .6) * q, oy + 232 * q); c.drawImage(SHADE, -95, -14, 190, 28); c.globalAlpha = 1 }
-      loose.forEach(p => p.z || piece(p)); part(back); heap.forEach(p => p.z || inside(p)); heap.forEach(p => p.z && inside(p)); face(); loose.forEach(p => p.z && piece(p)); near.forEach(piece);
+      /* Was nach der Landung noch fällt, ist bis STOP + .2 ausgeblendet: Danach lädt auf dem iPhone die App, da bliebe es sonst mitten in der Luft hängen */
+      const rest = Math.max(0, Math.min(1, (STOP + .2 - t) / .4)), fall = (l, z) => { if (!rest) return; c.globalAlpha = rest; l.forEach(p => (z === undefined || !p.z === !z) && piece(p)); c.globalAlpha = 1 };
+      fall(loose, 0); part(back); heap.forEach(p => p.z || inside(p)); heap.forEach(p => p.z && inside(p)); face(); fall(loose, 1); fall(near);
       const open = ease((u - .1) / .28);                                  // das Dreieck wird zum Fenster: dahinter liegt die App
       if (open > 0){ c.globalCompositeOperation = 'destination-out'; c.globalAlpha = open; c.setTransform(q, 0, 0, q, ox, oy); c.fill(PLAY); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1 }
+      /* Der Titel hängt im selben Bild wie der Eimer: gleiche Vergrößerung, gleicher Mittelpunkt, sie können nie auseinanderlaufen */
+      if (u >= 0 && TITLE){
+        const [k, px, py] = o.dive[Math.round(u * (o.dive.length - 1))], X = (px - o.TX * k) * D, Y = (py + (o.y0 - o.TY) * k) * D;
+        if (Y < cv.height){ c.setTransform(k * D, 0, 0, k * D, X, Y); c.drawImage(TITLE.img, 0, 0, TITLE.w, TITLE.h) }
+      }
     };
     const next = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : f => setTimeout(() => f(performance.now()), 16);
     /* Erst alle Bilder einmal unsichtbar zeichnen (lädt sie in die Grafikkarte), dann die Uhr starten. Hängt ein Bild,
        läuft die Uhr höchstens 40 ms weiter: Die Bewegung wird kurz langsamer, springt aber nie. */
-    let warm = 0, prev = 0, t = 0, n = 0; const cues = [['glow', 0], ['word', WORD], ['still', STOP + .9], ['end', TOT]];
+    let warm = 0, prev = 0, t = CUT, n = 0; while ((n + 1) * DT <= t) step(++n * DT);      // der Anfang ist abgeschnitten: still vorrechnen, los geht's mit dem Eimer mitten im Bild
+    const cues = [['glow', 0], ['word', WORD], ['still', Math.max(QUIET, STOP + .06)], ['end', TOT]].sort((a, b) => a[1] - b[1]);
     const frame = now => {
       if (warm < 3){
-        if (!warm){ c.globalAlpha = .01; [back, front, ...KERN, ...DIM, ...CORN, ...MID, ...BACK, ...SOFT].forEach(q => { c.drawImage(q, 0, 0, 60, 60); if (q.lo) c.drawImage(q.lo, 0, 0, 60, 60) }); c.globalAlpha = 1 }
-        warm++; prev = now; draw(0); return next(frame);
+        if (!warm){ c.globalAlpha = .01; [back, front, SHADE, ...KERN, ...DIM, ...CORN, ...MID, ...BACK, ...SOFT].forEach(q => { c.drawImage(q, 0, 0, 60, 60); if (q.lo) c.drawImage(q.lo, 0, 0, 60, 60) }); c.globalAlpha = 1 }
+        warm++; prev = now; draw(t, t - n * DT); return next(frame);
       }
-      t = Math.min(TOT, t + Math.min(40, Math.max(0, now - prev)) / 1000); prev = now;
+      t = Math.min(Math.max(TOT, QUIET + .02), t + Math.min(40, Math.max(0, now - prev)) / 1000); prev = now;
       while ((n + 1) * DT <= t) step(++n * DT);
       draw(t, t - n * DT);
       while (cues.length && t >= cues[0][1]) tell(cues.shift()[0]);
-      if (t < TOT) next(frame);
+      if (t < TOT || cues.length) next(frame);
     };
     next(frame);
     /* Ruft die Seite, sobald die App dahinter steht: hinein in den Play-Knopf und durch das Dreieck hindurch */
-    let k = 0, e = 0;
+    let k = 0, e = 0, free = 0, held = 0;
     const dive = now => {
       const dt = k ? Math.min(40, Math.max(0, now - prev)) / 1000 : 0; prev = now; k++;
+      if (k > 2 && !free && held++ < 30) k = 2;                               // stehen bleiben, bis die Seite ihren eigenen Titel weggenommen hat (sonst wäre er kurz doppelt)
       t += dt; while ((n + 1) * DT <= t) step(++n * DT);
-      if (k > 3) e = Math.min(1, e + dt / o.diveT);                       // drei stehende Bilder, damit die Seite ihren eigenen Hintergrund unbemerkt wegnehmen kann
+      if (k > 2) e = Math.min(1, e + dt / o.diveT);                       // zwei stehende Bilder, damit die Seite ihren eigenen Hintergrund unbemerkt wegnehmen kann
       draw(t, t - n * DT, e);
-      if (k === 2) tell('bare'); if (k === 4) tell('dive');
+      if (k === 1) tell('bare');
       if (e < 1) next(dive); else tell('gone');
     };
-    return () => next(dive);
+    return ttl => { if (ttl){ TITLE = ttl; next(dive) } else free = 1 };      // erster Ruf: Titel als Bild, los; zweiter Ruf: Seite ist aufgeräumt
   }
 
   const SAFARI = 'GestureEvent' in window;
@@ -245,31 +259,40 @@
      nur einmal angelegt, unten bliebe dann ein schwarzer Balken. Deshalb gleich die echte Bildschirmhöhe nehmen (Unterschied klein = kein geteilter Bildschirm). */
   if (navigator.standalone && innerWidth < innerHeight && screen.height > root.clientHeight && screen.height - root.clientHeight < 130) root.style.height = screen.height + 'px';
   const W = root.clientWidth, H = root.clientHeight, B = Math.min(128, W * .29, H * .17), BH = B * 1.18, top = H * .455 - BH / 2;
-  const o = {W, H, B, top, D:Math.min(SAFARI ? 1.75 : 2, window.devicePixelRatio || 1), IN:.25, bg:getComputedStyle(root).backgroundColor, diveT:.9};      // Sekunde, in der der Eimer reinkommt; Dauer des Flugs in die App
+  const o = {W, H, B, top, D:Math.min(SAFARI ? 1.75 : 2, window.devicePixelRatio || 1), IN:.25, CUT:.4, bg:getComputedStyle(root).backgroundColor, diveT:.9};      // Sekunde, in der der Schwung beginnt; Sekunde, mit der das erste Bild einsteigt (der Eimer ist da schon ganz im Bild); Dauer des Flugs in die App
   /* Kamerafahrt in den Play-Knopf als Tabelle [Vergrößerung, x, y des Dreiecks], gleich für Leinwand und Schrift: zieht weich an und wird immer schneller, bis das Dreieck das ganze Bild ist */
   const TX = (W - B) / 2 + 101 * B / 200, TY = top + 134 * B / 200, FULL = Math.hypot(W, H) / 2 / (9.5 * B / 200) * 1.15;
   o.dive = Array.from({length:301}, (_, i) => { const u = i / 300, p = Math.min(1, u * 1.25), m = p * p * (3 - 2 * p); return [FULL ** (u * u * (1.6 - .6 * u)), TX + (W / 2 - TX) * m, TY + (H / 2 - TY) * m] });
+  o.TX = TX; o.TY = TY;
   const glow = document.createElement('div'); glow.className = 'sp-glow';
-  const cv = document.createElement('canvas'); cv.className = 'sp-cv'; cv.width = Math.round(W * o.D); cv.height = Math.round(H * o.D);
+  const cv = document.createElement('canvas'); cv.className = 'sp-cv'; cv.width = Math.round(W * o.D); cv.height = Math.round(H * o.D); cv.style.opacity = .01;      // solange die Bilder in die Grafikkarte laden, stünde das Popcorn sonst still im Bild
   [glow, cv].forEach(x => { x.style.width = W + 'px'; x.style.height = H + 'px' });      // feste Maße: Ändert das iPhone beim Start die Höhe, verzerrt sich nichts
-  const word = document.createElement('div'); word.className = 'sp-w'; word.style.top = top + BH + H * .028 + 'px'; word.style.fontSize = Math.min(36, W * .088) + 'px';
+  const word = document.createElement('div'); word.className = 'sp-w'; const y0 = top + BH + H * .028, BIG = 2.5;      // BIG = so viel größer angelegt und wieder verkleinert: bleibt beim Heranfahren scharf
+  word.style.cssText = `top:${y0}px;right:auto;width:${W * BIG}px;font-size:${Math.min(36, W * .088) * BIG}px;transform-origin:0 0;transform:scale(${1 / BIG});will-change:transform`;
   [...'FilmSwipe'].forEach((ch, i) => { const s = document.createElement('span'); s.textContent = ch; if (i > 3) s.className = 'r'; word.append(s) });
-  root.append(glow, cv, word);
+  /* Bühne: Mit der Landung beginnt sie sofort heranzuziehen. Das macht die Grafikkarte allein, es läuft also auch weiter, während auf dem iPhone gerade die App startet; der Flug in den Play-Knopf setzt nahtlos darauf auf */
+  const stage = document.createElement('div'); stage.style.cssText = `position:absolute;left:0;top:0;width:${W}px;height:${H}px;transform-origin:${TX}px ${TY}px;will-change:transform`;
+  o.y0 = y0; stage.append(cv, word); root.append(glow, stage);
 
   const dom = {glow:[glow.animate([{opacity:0}, {opacity:1}], {duration:700, fill:'both', easing:'ease-out'})], word:[...word.children].map((s, i) => s.animate([
-    {opacity:0, transform:'translateY(12px)', filter:'blur(5px)'}, {opacity:1, transform:'none', filter:'blur(0)'}
-  ], {duration:620, delay:i * 32, fill:'both', easing:'cubic-bezier(.22,.7,.25,1)'}))};
+    {opacity:0, transform:`translateY(${12 * BIG}px)`}, {opacity:1, transform:'none'}      // ohne Weichzeichner: neun davon genau beim Aufprall ließen das iPhone haken
+  ], {duration:380, delay:i * 15, fill:'both', easing:'cubic-bezier(.22,.7,.25,1)'}))};
   Object.values(dom).flat().forEach(a => a.pause());
   /* Die Leinwand gibt den Takt vor und ruft: Schein an, Schrift rein, fertig */
   let finish; const ended = new Promise(f => finish = f);
   const tell = cue => {
-    if (cue === 'end') finish(); else if (cue === 'still') go?.(); else if (cue === 'gone') gone();
-    else if (cue === 'bare'){ root.style.background = 'none'; glow.style.display = 'none' }
-    else if (cue === 'dive'){                                             // die Schrift fährt mit und ist schnell aus dem Bild (nur bis dahin animieren: für die volle Vergrößerung würde der Browser sie riesig anlegen und haken)
-      const y0 = word.offsetTop; word.style.transformOrigin = '0 0';
-      word.animate(o.dive.filter((_, i) => i % 10 === 0).slice(0, 12).map(([k, x, y], i) => ({transform:`translate(${x - TX * k}px,${y - y0 - (TY - y0) * k}px) scale(${k})`, opacity:Math.max(0, 1 - i / 11)})), {duration:o.diveT * 1000 * 11 / 30, fill:'forwards'});
-    }
-    else dom[cue].forEach(a => a.play());
+    if (cue === 'end') finish(); else if (cue === 'still'){ stage.animate([{transform:'scale(1)'}, {transform:'scale(1.4)'}], {duration:1200, easing:'cubic-bezier(.4,0,.8,.6)', fill:'forwards'}); setTimeout(() => go?.(), 34) } else if (cue === 'gone') gone();
+    else if (cue === 'bare'){ root.style.background = 'none'; glow.style.display = 'none'; word.style.visibility = 'hidden'; dive() }
+    else { if (cue === 'glow') cv.style.opacity = 1; dom[cue].forEach(a => a.play()) }
+  };
+
+  /* Der Titel als Bild, Buchstabe für Buchstabe genau da, wo er auf der Seite steht */
+  const titleImg = () => {
+    const f = getComputedStyle(word), h = word.offsetHeight, z = o.D * 2 / BIG, cw = Math.round(W * BIG * z), ch = Math.round(h * z);
+    const x = worker ? new OffscreenCanvas(cw, ch) : Object.assign(document.createElement('canvas'), {width:cw, height:ch}), g = x.getContext('2d');
+    g.scale(z, z); g.font = `${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;
+    [...word.children].forEach(s => { const m = g.measureText(s.textContent), a = m.fontBoundingBoxAscent, d = m.fontBoundingBoxDescent; g.fillStyle = getComputedStyle(s).color; g.fillText(s.textContent, s.offsetLeft, s.offsetTop + (s.offsetHeight - a - d) / 2 + a) });
+    return {img:worker ? x.transferToImageBitmap() : x, w:W, h:h / BIG};
   };
 
   /* Safari: App-Dateien erst starten, wenn sich nichts mehr bewegt (oder angetippt wurde) */
@@ -278,9 +301,9 @@
   const local = () => dive = engine(cv, o, tell);
   if (!SAFARI && cv.transferControlToOffscreen && window.Worker){
     try{
-      const url = URL.createObjectURL(new Blob([`let dive; onmessage = e => { if (e.data.cv) dive = (${engine})(e.data.cv, e.data.o, postMessage); else dive() }`], {type:'text/javascript'}));
+      const url = URL.createObjectURL(new Blob([`let dive; onmessage = e => { if (e.data.cv) dive = (${engine})(e.data.cv, e.data.o, postMessage); else dive(e.data.ttl) }`], {type:'text/javascript'}));
       worker = new Worker(url); worker.onmessage = e => tell(e.data);
-      const off = cv.transferControlToOffscreen(); worker.postMessage({cv:off, o}, [off]); dive = () => worker.postMessage({});
+      const off = cv.transferControlToOffscreen(); worker.postMessage({cv:off, o}, [off]); dive = ttl => worker.postMessage({ttl}, ttl ? [ttl.img] : []);
     }catch{ if (!worker) local() }
   } else local();
 
@@ -294,9 +317,13 @@
   };
   const enter = () => {
     if (over) return; over = true; root.style.pointerEvents = 'none';
-    dive(); setTimeout(gone, 3000);                                       // Netz, falls keine Bilder mehr kommen
+    /* Erst losfliegen, wenn die Seite wieder flüssig ist: Direkt nach dem Start arbeitet die App noch kurz, der Flug würde mit einem Haker beginnen */
+    let p = 0, calm = 0, begun = 0;
+    const start = () => { if (begun) return; begun = 1; dive(titleImg()); setTimeout(gone, 3000) };      // Netz, falls keine Bilder mehr kommen
+    const wait = now => { calm = p && now - p < 25 ? calm + 1 : 0; p = now; if (calm > 0) start(); else if (!begun) requestAnimationFrame(wait) };
+    requestAnimationFrame(wait); setTimeout(start, 120);
   };
-  ended.then(() => go?.());
+  ended.then(() => setTimeout(() => go?.(), 60));
   const ready = new Promise(f => window.fsLoaded = f);           // ruft index.html, sobald alle App-Dateien gelaufen sind
   const shown = new Promise(f => window.fsShown = f);            // ruft app.js, sobald die erste Ansicht steht
   Promise.all([ended, ready.then(() => Promise.race([shown, new Promise(r => setTimeout(r, 1200))]))]).then(enter);

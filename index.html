@@ -2,15 +2,15 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0f0d0e">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FilmSwipe">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=47">
-<link rel="icon" type="image/png" href="icons/favicon.png?v=47">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=48">
+<link rel="icon" type="image/png" href="icons/favicon.png?v=48">
 <meta http-equiv="Cache-Control" content="no-cache">
 <title>FilmSwipe</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,11 +20,11 @@
 <link rel="preconnect" href="https://upload.wikimedia.org">
 <link rel="preconnect" href="https://image.tmdb.org">
 <link rel="dns-prefetch" href="https://static.tvmaze.com">
-<link rel="stylesheet" href="style.css?v=47">
+<link rel="stylesheet" href="style.css?v=48">
 </head>
 <body>
 <div id="splash" class="splash" aria-hidden="true"></div>
-<script src="splash.js?v=47"></script>
+<script src="splash.js?v=48"></script>
 <div id="app">
   <main id="views">
     <!-- Filme bewerten (Unterseite vom Profil) -->
@@ -39,10 +39,11 @@
       <div class="acts">
         <button id="undo" class="act back" aria-label="Zurück zum letzten Film" title="Zurück zum letzten Film" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span>Zurück</span></button>
         <button class="act no" data-s="notseen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg><span>Nicht gesehen</span></button>
-        <button class="act dis" data-s="disliked"><i class="emo">💩</i><span>Schlecht</span></button>
-        <button class="act dis" data-s="okay"><i class="emo">😐</i><span>Okay</span></button>
-        <button class="act seen" data-s="seen"><svg viewBox="0 0 24 24"><path d="M4 12.5 9.5 18 20 6.5"/></svg><span>Gut</span></button>
-        <button class="act loved" data-s="loved"><svg viewBox="0 0 24 24"><path d="M12 22c4.4 0 7-2.9 7-6.8 0-3.5-2.3-5.9-4-8.2-.4 1.6-1.3 2.8-2.5 3.3C12.9 7 11.6 4.3 9 2c.3 3.3-1.6 5.2-3.2 7.4C4.6 11 4 12.8 5 15.6 5.9 19.6 8.6 22 12 22z"/></svg><span>Richtig<br>gut</span></button>
+        <button class="act pa" data-s="disliked" aria-label="1 von 5, Schlecht"><i class="emo"><var class="pk p1"></var></i></button>
+        <button class="act pa" data-s="okay" aria-label="2 von 5, Okay"><i class="emo"><var class="pk p2"></var></i></button>
+        <button class="act pa" data-s="gut3" aria-label="3 von 5, Gut"><i class="emo"><var class="pk p3"></var></i></button>
+        <button class="act pa" data-s="seen" aria-label="4 von 5, Gut"><i class="emo"><var class="pk p4"></var></i></button>
+        <button class="act pa" data-s="loved" aria-label="5 von 5, Richtig gut"><i class="emo"><var class="pk p5"></var></i></button>
       </div>
     </section>
 
@@ -75,12 +76,12 @@
           <button id="editbtn" class="gear gedit" aria-label="Profil bearbeiten" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
           <div class="hin">
             <div class="avrow"><div id="subs" class="subside"></div>
-            <label class="avatar" id="avwrap" title="Profilbild ändern">
+            <button type="button" class="avatar" id="avwrap" aria-label="Profilbild">
               <img id="avimg" alt="">
               <span id="avinit"></span>
-              <input id="avfile" type="file" accept="image/*" hidden>
               <i class="avedit"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></i>
-            </label><div></div></div>
+            </button><div></div></div>
+            <input id="avfile" type="file" accept="image/*" hidden>
             <input id="pname" class="pname" maxlength="30" placeholder="Dein Name">
             <button id="puname" class="puname" hidden></button>
             <div id="stats" class="stats"></div>
@@ -94,7 +95,8 @@
 
         <div class="pbody">
           <div class="lhead">
-            <div id="ptabs" class="ptabs"><button data-t="list" class="on" aria-label="Liste"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>Liste</button><button data-t="loved" aria-label="Richtig gut" title="Richtig gut"><span class="emo">🔥</span></button><button data-t="likes" aria-label="Watchlist"><svg viewBox="0 0 24 24"><path d="M6.5 3.5h11a1 1 0 0 1 1 1V21l-6.5-4.2L5.5 21V4.5a1 1 0 0 1 1-1z"/></svg>Watchlist</button><i></i></div>
+            <div class="allhd"><button id="allback" aria-label="Zurück zum Profil"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>Profil</button><b>Sammlung</b><small id="alln"></small></div>
+            <div id="ptabs" class="ptabs"><button data-t="recent" class="on" aria-label="Zuletzt geschaut"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>Zuletzt</button><button data-t="loved" aria-label="Richtig gut" title="Richtig gut"><span class="emo"><var class="pk p5"></var></span></button><button data-t="likes" aria-label="Watchlist"><svg viewBox="0 0 24 24"><path d="M6.5 3.5h11a1 1 0 0 1 1 1V21l-6.5-4.2L5.5 21V4.5a1 1 0 0 1 1-1z"/></svg>Watchlist</button><i></i></div>
             <div class="lsr"><label id="lqw" class="lq"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lq" type="search" placeholder="Titel suchen" autocomplete="off"><button type="button" id="lqx" aria-label="Suche leeren">×</button></label><button id="lexp" class="lexp" aria-label="Filter und Sortieren" aria-expanded="false" aria-controls="lkind"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button></div>
             <div class="ltools"><div><div id="lkind" class="lkind"></div></div></div>
           </div>
@@ -127,6 +129,7 @@
           </div>
         </div>
       </div>
+      <button id="allgo" class="allgo2" aria-label="Sammlung: alles, was du gesehen hast" hidden><span class="allp"></span><b>Sammlung</b><small></small><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
     </section>
   </main>
 
@@ -173,11 +176,11 @@
       <div class="brand big">Film<span>Swipe</span></div>
       <p>Sammle die Filme und Serien, die du kennst. Je mehr du swipest, desto besser wird deine „Für dich“-Seite.</p>
       <div class="gest">
-        <div><b class="c-seen">→ Rechts</b>Gesehen – fand ich gut</div>
+        <div><b class="c-seen">→ Rechts</b>Gut (4 Popcorns)</div>
         <div><b class="c-no">← Links</b>Nicht gesehen</div>
-        <div><b class="c-loved">↑ Hoch</b>Richtig gut 🔥</div>
-        <div><b style="color:#c58b4c">↓ Runter</b>Schlecht 💩</div>
-        <div><b style="color:#e3c15a">😐 Knopf</b>Okay</div>
+        <div><b class="c-loved">↑ Hoch</b>Richtig gut (5 Popcorns)</div>
+        <div><b style="color:#c58b4c">↓ Runter</b>Schlecht (1 Popcorn)</div>
+        <div><b style="color:#e3c15a">🍿 Knöpfe</b>Alles von 1 bis 5</div>
         <div><b class="c-later">🔖 Oben rechts</b>Auf die Watchlist</div>
       </div>
       <input id="iname" class="pname" maxlength="30" placeholder="Wie heißt du?">
@@ -188,7 +191,7 @@
 <script>
 /* App-Dateien der Reihe nach starten – auf dem iPhone erst, wenn die Start-Animation durch ist (splash.js: fsCalm) */
 {
-  const files = ['config.js?v=47', 'catalog.js?v=47', 'data/pool.js?v=47', 'app.js?v=47'];
+  const files = ['config.js?v=48', 'catalog.js?v=48', 'data/pool.js?v=48', 'app.js?v=48'];
   if (window.fsCalm) files.forEach(f => { const l = document.createElement('link'); l.rel = 'preload'; l.as = 'script'; l.href = f; document.head.append(l) });
   Promise.resolve(window.fsCalm).then(() => files.forEach((f, i) => {
     const s = document.createElement('script'); s.src = f; s.async = false;
