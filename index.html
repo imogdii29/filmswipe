@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FilmSwipe">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=45">
-<link rel="icon" type="image/png" href="icons/favicon.png?v=45">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=46">
+<link rel="icon" type="image/png" href="icons/favicon.png?v=46">
 <meta http-equiv="Cache-Control" content="no-cache">
 <title>FilmSwipe</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,11 +20,11 @@
 <link rel="preconnect" href="https://upload.wikimedia.org">
 <link rel="preconnect" href="https://image.tmdb.org">
 <link rel="dns-prefetch" href="https://static.tvmaze.com">
-<link rel="stylesheet" href="style.css?v=45">
+<link rel="stylesheet" href="style.css?v=46">
 </head>
 <body>
 <div id="splash" class="splash" aria-hidden="true"></div>
-<script src="splash.js?v=45"></script>
+<script src="splash.js?v=46"></script>
 <div id="app">
   <main id="views">
     <!-- Filme bewerten (Unterseite vom Profil) -->
@@ -48,7 +48,7 @@
 
     <!-- Für dich -->
     <section id="v-fuerdich" class="view">
-      <header class="top float fyhead"><div id="fytabs" class="fytabs"><button data-k="movie">Filme</button><button data-k="tv">Serien</button><i></i></div><button id="fygen" class="fygen" aria-label="Genre wählen"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span>Genre</span></button></header>
+      <header class="top float fyhead"><div id="fytabs" class="fytabs"><button data-k="movie">Filme</button><button data-k="tv">Serien</button><i></i></div><button id="fygen" class="fygen" aria-label="Filter"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><b><span>Filter</span></b></button></header>
       <div class="rspin" aria-hidden="true"></div>
       <div id="fy" class="fy"></div>
     </section>
@@ -83,21 +83,21 @@
             <input id="pname" class="pname" maxlength="30" placeholder="Dein Name">
             <button id="puname" class="puname" hidden></button>
             <div id="stats" class="stats"></div>
-            <div class="hmeta">
-              <div class="fcols">
-                <div class="fcol"><div class="hlab">Lieblingsfilme</div><div class="hrow"><div id="favs" class="favs"></div></div></div>
-                <div class="fcol"><div class="hlab">Lieblingsserien</div><div class="hrow"><div id="favser" class="favs"></div></div></div>
-              </div>
-              <div class="hlab">Lieblingsgenres</div>
-              <div class="hrow"><div id="genres" class="gchips"></div></div>
+            <div class="fans">
+              <div><div id="favs" class="favs"></div><div class="hlab">Lieblingsfilme</div></div>
+              <div><div id="favser" class="favs"></div><div class="hlab">Lieblingsserien</div></div>
             </div>
+            <div id="genres" class="gchips" aria-label="Lieblingsgenres"></div>
           </div>
         </div>
 
         <div class="pbody">
-          <div id="ptabs" class="ptabs"><button data-t="list" class="on" aria-label="Liste"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>Liste</button><button data-t="loved" aria-label="Richtig gut" title="Richtig gut"><span class="emo">🔥</span></button><button data-t="likes" aria-label="Watchlist"><svg viewBox="0 0 24 24"><path d="M6.5 3.5h11a1 1 0 0 1 1 1V21l-6.5-4.2L5.5 21V4.5a1 1 0 0 1 1-1z"/></svg>Watchlist</button><i></i></div>
+          <div class="lhead">
+            <div id="ptabs" class="ptabs"><button data-t="list" class="on" aria-label="Liste"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>Liste</button><button data-t="loved" aria-label="Richtig gut" title="Richtig gut"><span class="emo">🔥</span></button><button data-t="likes" aria-label="Watchlist"><svg viewBox="0 0 24 24"><path d="M6.5 3.5h11a1 1 0 0 1 1 1V21l-6.5-4.2L5.5 21V4.5a1 1 0 0 1 1-1z"/></svg>Watchlist</button><i></i></div>
+            <div class="lsr"><label id="lqw" class="lq"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lq" type="search" placeholder="Titel suchen" autocomplete="off"><button type="button" id="lqx" aria-label="Suche leeren">×</button></label><button id="lexp" class="lexp" aria-label="Filter und Sortieren" aria-expanded="false" aria-controls="lkind"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button></div>
+            <div class="ltools"><div><div id="lkind" class="lkind"></div></div></div>
+          </div>
           <div id="list" class="grid"></div>
-          <button id="lmore" class="lmore" aria-label="Ganze Liste öffnen"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
 
           <div id="setsrc" hidden>
             <div class="card set">
@@ -140,15 +140,6 @@
   <div id="sheet" class="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetc"></div></div>
   <div id="ask" class="ask" hidden><div class="abox" role="dialog" aria-modal="true" aria-labelledby="askt"><div id="askc"></div></div></div>
   <div id="det" class="ask det" hidden><div class="dbox" role="dialog" aria-modal="true" aria-labelledby="dett"><div id="detc"></div></div></div>
-  <div id="lpanel" class="lpanel" hidden>
-    <div class="lpbox">
-      <div class="grab"></div>
-      <div class="lphead"><h3>Geschaut</h3><button id="lpclose" class="dx" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-      <label id="lqw" class="lq"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lq" type="search" placeholder="Titel suchen" autocomplete="off"><button type="button" id="lqx" aria-label="Suche leeren">×</button></label>
-      <div id="lkind" class="lkind"></div>
-      <div id="lgrid" class="lgrid"></div>
-    </div>
-  </div>
   <div id="toast" class="toast"></div>
   <div id="auth" class="intro auth" hidden>
     <div class="ibox authbox">
@@ -196,7 +187,7 @@
 <script>
 /* App-Dateien der Reihe nach starten – auf dem iPhone erst, wenn die Start-Animation durch ist (splash.js: fsCalm) */
 {
-  const files = ['config.js?v=45', 'catalog.js?v=45', 'data/pool.js?v=45', 'app.js?v=45'];
+  const files = ['config.js?v=46', 'catalog.js?v=46', 'data/pool.js?v=46', 'app.js?v=46'];
   if (window.fsCalm) files.forEach(f => { const l = document.createElement('link'); l.rel = 'preload'; l.as = 'script'; l.href = f; document.head.append(l) });
   Promise.resolve(window.fsCalm).then(() => files.forEach((f, i) => {
     const s = document.createElement('script'); s.src = f; s.async = false;
