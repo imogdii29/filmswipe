@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FilmSwipe">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=48">
-<link rel="icon" type="image/png" href="icons/favicon.png?v=48">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=49">
+<link rel="icon" type="image/png" href="icons/favicon.png?v=49">
 <meta http-equiv="Cache-Control" content="no-cache">
 <title>FilmSwipe</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,11 +20,11 @@
 <link rel="preconnect" href="https://upload.wikimedia.org">
 <link rel="preconnect" href="https://image.tmdb.org">
 <link rel="dns-prefetch" href="https://static.tvmaze.com">
-<link rel="stylesheet" href="style.css?v=48">
+<link rel="stylesheet" href="style.css?v=49">
 </head>
 <body>
 <div id="splash" class="splash" aria-hidden="true"></div>
-<script src="splash.js?v=48"></script>
+<script src="splash.js?v=49"></script>
 <div id="app">
   <main id="views">
     <!-- Filme bewerten (Unterseite vom Profil) -->
@@ -129,6 +129,7 @@
           </div>
         </div>
       </div>
+      <button id="addseen" class="addseen" aria-label="Geschauten Film eintragen" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       <button id="allgo" class="allgo2" aria-label="Sammlung: alles, was du gesehen hast" hidden><span class="allp"></span><b>Sammlung</b><small></small><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
     </section>
   </main>
@@ -142,7 +143,6 @@
   <!-- Bottom sheet & dialogs -->
   <div id="scrim" class="scrim"></div>
   <div id="sheet" class="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetc"></div></div>
-  <div id="ask" class="ask" hidden><div class="abox" role="dialog" aria-modal="true" aria-labelledby="askt"><div id="askc"></div></div></div>
   <div id="det" class="ask det" hidden><div class="dbox" role="dialog" aria-modal="true" aria-labelledby="dett"><div id="detc"></div></div></div>
   <div id="toast" class="toast"></div>
   <div id="auth" class="intro auth" hidden>
@@ -191,7 +191,7 @@
 <script>
 /* App-Dateien der Reihe nach starten – auf dem iPhone erst, wenn die Start-Animation durch ist (splash.js: fsCalm) */
 {
-  const files = ['config.js?v=48', 'catalog.js?v=48', 'data/pool.js?v=48', 'app.js?v=48'];
+  const files = ['config.js?v=49', 'catalog.js?v=49', 'data/pool.js?v=49', 'app.js?v=49'];
   if (window.fsCalm) files.forEach(f => { const l = document.createElement('link'); l.rel = 'preload'; l.as = 'script'; l.href = f; document.head.append(l) });
   Promise.resolve(window.fsCalm).then(() => files.forEach((f, i) => {
     const s = document.createElement('script'); s.src = f; s.async = false;
