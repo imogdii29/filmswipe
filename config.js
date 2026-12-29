@@ -5,7 +5,7 @@ window.TMDB_KEY = '8fa1123aa36f98807065ee6fa4e3070d';
 
 // IMDb-Noten in der Live-App: kostenlosen Schlüssel auf omdbapi.com/apikey.aspx holen („FREE“, 1.000 Abfragen am Tag), den Link in der Mail
 // anklicken und den Schlüssel hier eintragen. Ohne Schlüssel gibt es die Noten nur dort, wo JustWatch antwortet (lokal am PC).
-window.OMDB_KEY = '';
+window.OMDB_KEY = 'dfc3e243';
 
 // Konten & Cloud-Speicher (Supabase, kostenlos): Projekt anlegen auf supabase.com →
 // SQL aus supabase/setup.sql einmal im „SQL Editor“ ausführen →

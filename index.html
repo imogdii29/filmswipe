@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FilmSwipe">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=49">
-<link rel="icon" type="image/png" href="icons/favicon.png?v=49">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=50">
+<link rel="icon" type="image/png" href="icons/favicon.png?v=50">
 <meta http-equiv="Cache-Control" content="no-cache">
 <title>FilmSwipe</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,11 +20,11 @@
 <link rel="preconnect" href="https://upload.wikimedia.org">
 <link rel="preconnect" href="https://image.tmdb.org">
 <link rel="dns-prefetch" href="https://static.tvmaze.com">
-<link rel="stylesheet" href="style.css?v=49">
+<link rel="stylesheet" href="style.css?v=50">
 </head>
 <body>
 <div id="splash" class="splash" aria-hidden="true"></div>
-<script src="splash.js?v=49"></script>
+<script src="splash.js?v=50"></script>
 <div id="app">
   <main id="views">
     <!-- Filme bewerten (Unterseite vom Profil) -->
@@ -191,7 +191,7 @@
 <script>
 /* App-Dateien der Reihe nach starten – auf dem iPhone erst, wenn die Start-Animation durch ist (splash.js: fsCalm) */
 {
-  const files = ['config.js?v=49', 'catalog.js?v=49', 'data/pool.js?v=49', 'app.js?v=49'];
+  const files = ['config.js?v=50', 'catalog.js?v=50', 'data/pool.js?v=50', 'app.js?v=50'];
   if (window.fsCalm) files.forEach(f => { const l = document.createElement('link'); l.rel = 'preload'; l.as = 'script'; l.href = f; document.head.append(l) });
   Promise.resolve(window.fsCalm).then(() => files.forEach((f, i) => {
     const s = document.createElement('script'); s.src = f; s.async = false;
