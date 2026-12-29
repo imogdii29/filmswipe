@@ -19,13 +19,14 @@
   fit(); addEventListener('resize', fit); addEventListener('pageshow', fit); setTimeout(fit, 400);
 })();
 (() => {
-  const root = document.getElementById('splash'); if (!root) return;
+  let isGone; window.fsGone = new Promise(f => isGone = f);      // Intro ganz weg → erst dann darf die App schwere Arbeit im Hintergrund anfangen
+  const root = document.getElementById('splash'); if (!root) return isGone();
   try{
     const last = +sessionStorage.getItem('fs_splash') || 0;
     sessionStorage.setItem('fs_splash', Date.now());
-    if (Date.now() - last < 15000) return root.remove();
+    if (Date.now() - last < 15000){ isGone(); return root.remove() }
   }catch{}
-  if (!root.animate) return root.remove();
+  if (!root.animate){ isGone(); return root.remove() }
 
   /* Läuft im Worker oder (ältere Handys) direkt auf der Seite – darf deshalb nichts von außen benutzen */
   function engine(cv, o, tell){
@@ -148,14 +149,18 @@
     const loose = [], far = [], mid = [], near = [], END = STOP - .1;
     const layer = (n, to, v0, v1, s0, s1, imgs) => { for (let i = 0; i < n; i++){ const v = r(v0, v1); to.push({x:X0 + rnd() * wide, y:Y0 + high - v * (i + rnd()) / n * (END + high / v), v, vx:0, vy:v, a:r(0, 6.28), w:r(-4, 4), size:r(s0, s1), img:rnd() < .06 && to === loose ? pick(KERN) : pick(imgs), z:i % 2}) } };
     // hängt dicht im Weg des Eimers: da zieht er mitten durch
-    for (let i = 0; i < 80; i++){ const t = IN + LEN * (.2 + .75 * i / 80), b = pose(t), v = r(1000, 1300); loose.push({x:b.x + r(-150, 110), y:b.y + r(-190, 120) - v * t, v, vx:0, vy:v, a:r(0, 6.28), w:r(-4, 4), size:r(28, 48), img:pick(CORN), z:i % 3 ? 0 : 1}) }
+    for (let i = 0; i < 64; i++){ const t = IN + LEN * (.2 + .75 * i / 64), b = pose(t), v = r(840, 1080); loose.push({x:b.x + r(-150, 110), y:b.y + r(-190, 120) - v * t, v, vx:0, vy:v, a:r(0, 6.28), w:r(-4, 4), size:r(28, 48), img:pick(CORN), z:i % 3 ? 0 : 1}) }
     // das schafft es nicht in den Eimer: fliegt am Ende des Zugs mit Schwung über den Rand weiter oder kullert beim Aufsetzen runter [Sekunde, Platz am Rand, Schubs]
     const spill = [];
     for (let i = 0; i < 9; i++) spill.push([IN + LEN * (.76 + .035 * i), r(30, 150), r(-10, 20), r(-160, 60), r(-420, -120)]);
     spill.push([STOP + .005, 186, 14, 330, -900], [STOP + .01, 14, 12, -300, -820], [STOP + .015, 160, -6, 190, -1150], [STOP + .02, 40, -8, -210, -1050], [STOP + .025, 178, 6, 430, -640]);
-    layer(230, far, 560, 700, 15, 28, DIM); layer(170, mid, 780, 960, 24, 42, MID); layer(120, loose, 1000, 1300, 28, 48, CORN); layer(9, near, 1700, 2100, 95, 140, SOFT);
+    /* etwas langsamer und weniger dicht: Bei zu großen Sprüngen von Bild zu Bild sieht es nach wenig FPS aus, auch wenn nichts hängt */
+    layer(150, far, 480, 600, 15, 28, DIM); layer(115, mid, 660, 820, 24, 42, MID); layer(90, loose, 840, 1080, 28, 48, CORN); layer(8, near, 1400, 1750, 95, 140, SOFT);
 
     near.forEach(p => p.x = X0 + (rnd() < .4 ? r(-.06, .04) : r(.86, 1.06)) * wide);          // am Rand, damit sie den Eimer nicht verdecken
+    /* Kommt das Handy nicht mit, fällt weniger nach: nur Stücke streichen, die noch über dem Bild sind, dann merkt man es nicht */
+    let slow = 0, thin = 0;
+    const relax = dt => { if (dt > .021) slow++; if (slow < 5 || thin > 1) return; slow = 0; thin++; for (const l of [far, mid, loose]) for (let i = l.length; i--;) if (i % 2 && l[i].y < Y0 - 40) l.splice(i, 1) };
     let down = false;
     const step = t => {
       const hit = !down && t >= STOP; down ||= hit;
@@ -176,16 +181,18 @@
       while (spill.length && t >= spill[0][0]){                             // löst sich vom Eimer, nimmt dessen Tempo mit
         const [, lx, ly, kx, ky] = spill.shift(), x = lx - MX, y = ly - MY; loose.push({x:b.x + x * b.c - y * b.s, y:b.y + x * b.s + y * b.c, v:1250, vx:v.x * .75 + kx, vy:v.y * .75 + ky, a:r(0, 6.28), w:r(-9, 9), size:r(32, 44), img:pick(CORN), z:1, free:true});
       }
-      for (const p of loose){                                             // der Eimer schiebt es beim Durchziehen zur Seite und reißt es ein Stück mit
+      if (t < STOP + .25) for (const p of loose){                                             // der Eimer schiebt es beim Durchziehen zur Seite und reißt es ein Stück mit
         const dx = p.x - b.x, dy = p.y - b.y, d = Math.hypot(dx, dy);
         if (d < 190 && d && !p.free){ const n = (1 - d / 190) * fast, f = n * 8000 * DT, g = n * 9 * DT; p.vx += dx / d * f + (v.x * .7 - p.vx) * g; p.vy += dy / d * f + (v.y * .7 - p.vy) * g }
         const air = p.free ? G / p.v : 3; p.vx -= p.vx * (p.free ? 1.5 : 3) * DT; p.vy += (p.v - p.vy) * air * DT; p.x += p.vx * DT; p.y += p.vy * DT; p.a += p.w * DT;      // Schwerkraft gegen Luft
       }
-      for (const l of [far, mid, near]) for (const p of l){ p.y += p.v * DT; p.a += p.w * DT }
+      if (t < STOP + .25) for (const l of [far, mid, near]) for (const p of l){ p.y += p.v * DT; p.a += p.w * DT }
     };
 
     /* --- Bild --- Die Kamera ist am Anfang etwas näher dran und fährt weich zurück */
     let TITLE = null;
+    const REACH = Math.hypot(cv.width, cv.height) * .62;                        // so groß, und die dunkle Scheibe um das Dreieck füllt das ganze Bild
+    const GLOW = sheet(128, 128, 1, x => { x.fillStyle = grad(x.createRadialGradient(64, 64, 0, 64, 64, 64), [0, '#5a1f22'], [1, o.bg]); x.fillRect(0, 0, 128, 128) });
     const cam = t => 1 + .14 * (1 - ease(t / (STOP + .3)));
     [...CORN, ...MID, ...BACK].forEach(q => { q.lo = sheet(60, 60, Z * .5, x => { x.imageSmoothingQuality = 'high'; x.drawImage(q, 0, 0, 60, 60) }) });   // kleine Fassung für kleine Stücke
     const draw = (t, d = 0, u = -1) => {                                          // d = Zeit seit dem letzten Rechenschritt: Alles wird genau für diesen Moment gezeichnet, sonst zittert es
@@ -194,7 +201,7 @@
       if (u >= 0){                                                        // Flug in den Play-Knopf: Kamera fährt auf das Dreieck zu, der Hintergrund kommt jetzt auch von hier
         const [k, px, py] = o.dive[Math.round(u * (o.dive.length - 1))]; q *= k; ox = (px - 101 * U * k) * D; oy = (py - 134 * U * k) * D;
         c.fillStyle = o.bg; c.fillRect(0, 0, cv.width, cv.height);
-        c.setTransform(.9 * W * D, 0, 0, .55 * H * D, W / 2 * D, .45 * H * D); c.fillStyle = grad(c.createRadialGradient(0, 0, 0, 0, 0, 1), [0, '#5a1f22'], [1, o.bg]); c.fillRect(-1, -1, 2, 2);
+        if (37 * q < REACH){ c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(GLOW, (W / 2 - .9 * W) * D, (.45 - .55) * H * D, 1.8 * W * D, 1.1 * H * D) }
       }
       const put = (x, y, a, size, img) => {
         const X = ox + x * q, Y = oy + y * q, R = size * q;
@@ -208,13 +215,15 @@
         const x = p.x + p.vx * d - MX, y = p.y + p.vy * d - MY; put(b.x + x * b.c - y * b.s, b.y + x * b.s + y * b.c, p.a + b.a, p.size, p.img);
       };
       const part = img => { c.setTransform(b.c * q, b.s * q, -b.s * q, b.c * q, ox + b.x * q, oy + b.y * q); c.drawImage(img, -MX, -MY, 200, 236) };
-      const face = () => { if (u < 0) return part(front); c.setTransform(q, 0, 0, q, ox, oy); c.save(); frontArt(c); c.restore() };      // beim Hineinfliegen frisch gezeichnet, bleibt gestochen scharf
-      c.globalAlpha = Math.max(0, Math.min(1, (STOP + .15 - t) / .6)); far.forEach(piece); mid.forEach(piece); c.globalAlpha = 1;
+      const deep = u >= 0 && 37 * q >= REACH && Math.hypot(ox + 101 * q - cv.width / 2, oy + 134 * q - cv.height / 2) < 37 * q - Math.hypot(cv.width, cv.height) / 2;      // schon mitten in der Scheibe: nur noch sie zeichnen
+      const face = () => { if (deep){ c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#1a1516'; c.fillRect(0, 0, cv.width, cv.height); if (31.5 * q < REACH * 1.7){ c.setTransform(q, 0, 0, q, ox, oy); c.strokeStyle = '#ffc247'; c.lineWidth = 2.5; c.beginPath(); c.arc(100, 134, 31.5, 0, 7); c.stroke(); } c.setTransform(q, 0, 0, q, ox, oy); c.fillStyle = '#ffc247'; c.fill(PLAY); return }
+        if (u < 0) return part(front); c.setTransform(q, 0, 0, q, ox, oy); c.save(); frontArt(c); c.restore() };      // beim Hineinfliegen frisch gezeichnet, bleibt gestochen scharf
+      const haze = Math.max(0, Math.min(1, (STOP + .15 - t) / .6)); if (haze){ c.globalAlpha = haze; far.forEach(piece); mid.forEach(piece); c.globalAlpha = 1 }
       const lift = Math.hypot(b.x - MX, b.y - MY), sh = Math.max(0, 1 - lift / 90);                                       // Schatten auf dem Boden: wird dichter, je näher er kommt
       if (sh){ c.globalAlpha = sh * sh; c.setTransform(q, 0, 0, q, ox + (MX + (b.x - MX) * .6) * q, oy + 232 * q); c.drawImage(SHADE, -95, -14, 190, 28); c.globalAlpha = 1 }
       /* Was nach der Landung noch fällt, ist bis STOP + .2 ausgeblendet: Danach lädt auf dem iPhone die App, da bliebe es sonst mitten in der Luft hängen */
       const rest = Math.max(0, Math.min(1, (STOP + .2 - t) / .4)), fall = (l, z) => { if (!rest) return; c.globalAlpha = rest; l.forEach(p => (z === undefined || !p.z === !z) && piece(p)); c.globalAlpha = 1 };
-      fall(loose, 0); part(back); heap.forEach(p => p.z || inside(p)); heap.forEach(p => p.z && inside(p)); face(); fall(loose, 1); fall(near);
+      if (!deep){ fall(loose, 0); part(back); heap.forEach(p => p.z || inside(p)); heap.forEach(p => p.z && inside(p)) } face(); fall(loose, 1); fall(near);
       const open = ease((u - .1) / .28);                                  // das Dreieck wird zum Fenster: dahinter liegt die App
       if (open > 0){ c.globalCompositeOperation = 'destination-out'; c.globalAlpha = open; c.setTransform(q, 0, 0, q, ox, oy); c.fill(PLAY); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1 }
       /* Der Titel hängt im selben Bild wie der Eimer: gleiche Vergrößerung, gleicher Mittelpunkt, sie können nie auseinanderlaufen */
@@ -233,7 +242,7 @@
         if (!warm){ c.globalAlpha = .01; [back, front, SHADE, ...KERN, ...DIM, ...CORN, ...MID, ...BACK, ...SOFT].forEach(q => { c.drawImage(q, 0, 0, 60, 60); if (q.lo) c.drawImage(q.lo, 0, 0, 60, 60) }); c.globalAlpha = 1 }
         warm++; prev = now; draw(t, t - n * DT); return next(frame);
       }
-      t = Math.min(Math.max(TOT, QUIET + .02), t + Math.min(40, Math.max(0, now - prev)) / 1000); prev = now;
+      const dt = Math.min(40, Math.max(0, now - prev)) / 1000; prev = now; relax(dt); t = Math.min(Math.max(TOT, QUIET + .02), t + dt);
       while ((n + 1) * DT <= t) step(++n * DT);
       draw(t, t - n * DT);
       while (cues.length && t >= cues[0][1]) tell(cues.shift()[0]);
@@ -281,7 +290,7 @@
   /* Die Leinwand gibt den Takt vor und ruft: Schein an, Schrift rein, fertig */
   let finish; const ended = new Promise(f => finish = f);
   const tell = cue => {
-    if (cue === 'end') finish(); else if (cue === 'still'){ stage.animate([{transform:'scale(1)'}, {transform:'scale(1.4)'}], {duration:1200, easing:'cubic-bezier(.4,0,.8,.6)', fill:'forwards'}); setTimeout(() => go?.(), 34) } else if (cue === 'gone') gone();
+    if (cue === 'end') finish(); else if (cue === 'still'){ stage.animate([{transform:'scale(1)'}, {transform:'scale(1.55)'}], {duration:1700, easing:'cubic-bezier(.4,0,.8,.6)', fill:'forwards'}); setTimeout(() => go?.(), 34) } else if (cue === 'gone') gone();
     else if (cue === 'bare'){ root.style.background = 'none'; glow.style.display = 'none'; word.style.visibility = 'hidden'; dive() }
     else { if (cue === 'glow') cv.style.opacity = 1; dom[cue].forEach(a => a.play()) }
   };
@@ -309,7 +318,7 @@
 
   /* Ende: erst wenn die Animation durch ist UND die App dahinter steht. Dann geht es durch den Play-Knopf in die App; angetippt wird nur kurz ausgeblendet */
   let over = false;
-  const gone = () => { root.remove(); worker?.terminate(); worker = null };
+  const gone = () => { isGone(); root.remove(); worker?.terminate(); worker = null };
   const out = () => {
     if (over) return; over = true; root.style.pointerEvents = 'none';
     root.animate([{opacity:1}, {opacity:0}], {duration:260, fill:'forwards', easing:'ease-in-out'});
@@ -320,8 +329,8 @@
     /* Erst losfliegen, wenn die Seite wieder flüssig ist: Direkt nach dem Start arbeitet die App noch kurz, der Flug würde mit einem Haker beginnen */
     let p = 0, calm = 0, begun = 0;
     const start = () => { if (begun) return; begun = 1; dive(titleImg()); setTimeout(gone, 3000) };      // Netz, falls keine Bilder mehr kommen
-    const wait = now => { calm = p && now - p < 25 ? calm + 1 : 0; p = now; if (calm > 0) start(); else if (!begun) requestAnimationFrame(wait) };
-    requestAnimationFrame(wait); setTimeout(start, 120);
+    const wait = now => { calm = p && now - p < 25 ? calm + 1 : 0; p = now; if (calm > 1) start(); else if (!begun) requestAnimationFrame(wait) };
+    requestAnimationFrame(wait); setTimeout(start, 350);
   };
   ended.then(() => setTimeout(() => go?.(), 60));
   const ready = new Promise(f => window.fsLoaded = f);           // ruft index.html, sobald alle App-Dateien gelaufen sind

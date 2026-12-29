@@ -80,7 +80,19 @@ const pushBackup = () => { if (!BACKUP) return; clearTimeout(bkT); bkT = setTime
   fetch('/api/backup', {method:'POST', headers:{'Content-Type':'application/json'}, body, keepalive: body.length < 30000}).catch(() => {});
 }, 1500) };
 let idbT = 0;
-const idbSave = () => { clearTimeout(idbT); idbT = setTimeout(() => idb.set('state', JSON.parse(JSON.stringify(S))), 400) };
+const idbSave = () => { clearTimeout(idbT); idbT = setTimeout(() => idb.set('state', S), 400) };      // IndexedDB kopiert selbst
+/* Schwere Arbeit (großes Speichern, neu mischen) erst, wenn der Finger ein paar Momente ruht – sonst ruckelt es genau beim Ankommen auf der nächsten Karte.
+   Spätestens nach 20 s und immer, bevor die App in den Hintergrund geht. Bewertungen speichern weiterhin sofort */
+let actAt = -1e9; const calmQ = new Map();
+['pointerdown', 'pointermove', 'wheel', 'keydown'].forEach(t => addEventListener(t, () => { actAt = performance.now() }, {passive:true, capture:true}));
+function whenCalm(key, fn, ms = 1400){
+  const o = calmQ.get(key) || {t0:performance.now()}; o.fn = fn; calmQ.set(key, o); if (o.t) return;
+  const look = () => { const now = performance.now(); if (now - actAt < ms && now - o.t0 < 20000){ o.t = setTimeout(look, 350); return } calmQ.delete(key); o.fn() };
+  o.t = setTimeout(look, 350);
+}
+const calmFlush = () => { for (const [k, o] of [...calmQ]){ clearTimeout(o.t); calmQ.delete(k); if (k !== 'mix') o.fn() } };
+document.addEventListener('visibilitychange', () => { if (document.hidden) calmFlush() }); addEventListener('pagehide', calmFlush);
+const saveCalm = () => whenCalm('save', () => save());
 const save = () => { store.set('fs_state', S); idbSave(); pushBackup(); cloudPush() };
 const MIG_LOVED = 1797804100000;   // 20.12.2026: altes „Gefeiert“ → „Gut“ (Nutzerwunsch); neueres „Richtig gut“ bleibt
 /* „Richtig schlecht“ gibt es nicht mehr → wird überall zu „Schlecht“ (auch aus der Cloud, von älteren Versionen auf anderen Geräten) */
@@ -232,10 +244,10 @@ const TM = store.get('fs_tmdb', {});         // TMDB/JustWatch-Details – liege
 let pcT = 0; const savePC = () => { clearTimeout(pcT); pcT = setTimeout(() => store.set('fs_posters', PC), 500) };
 const tmReady = idb.get('tmdb').then(v => { if (v) for (const k in v) if (!(k in TM)) TM[k] = v[k] }).catch(() => {});
 let tmT = 0;
-const saveTM = () => { clearTimeout(tmT); tmT = setTimeout(() => tmReady.then(() => {
+const saveTM = () => { clearTimeout(tmT); tmT = setTimeout(() => whenCalm('tm', () => tmReady.then(() => {
   const ks = Object.keys(TM); if (ks.length > 700) ks.slice(0, ks.length - 600).forEach(k => delete TM[k]);
-  idb.set('tmdb', JSON.parse(JSON.stringify(TM)));
-}), 1000) };
+  idb.set('tmdb', TM);
+}), 2500), 1000) };
 if (localStorage.getItem('fs_tmdb')){ localStorage.removeItem('fs_tmdb'); saveTM() }
 
 const CAT = new Map(CATALOG.map(i => [i.id, i]));
@@ -438,7 +450,22 @@ function posterRaw(it){
 const hue = s => [...String(s)].reduce((h,c) => (h*31 + c.charCodeAt(0)) % 360, 7);
 const phHTML = (it, cls='ph') => `<div class="${cls} phx" style="--h1:${hue(it.t)};--h2:${(hue(it.t)+50)%360}"><small>${esc(it.k==='tv'?'SERIE':'FILM')}${it.y?' · '+esc(it.y):''}</small><b>${esc(it.t)}</b><i>FilmSwipe</i></div>`;
 const phCls = cls => cls === 'poster' ? 'ph' : cls + ' ph';
-const setBg = (img, u, force) => { const bg = img.closest('.cardx,.fyc')?.querySelector('.bg'); if (bg && (force || !bg.style.backgroundImage)) bg.style.backgroundImage = `url("${u}")` };
+/* Unscharfer Hintergrund bei „Für dich“: einmal aus dem winzigen Poster gerechnet statt live weichgezeichnet. Vier bildschirmgroße Weichzeichner, die sich mitbewegen, waren der größte Bremser beim Wischen */
+const SBG = new Map();
+function softBg(card, u){
+  if (!u?.includes('image.tmdb.org')) return false;
+  const bg = card.querySelector('.bg'), k = u.replace(/\/w\d+\//, '/w92/'); if (!bg || bg.dataset.k === k) return true; bg.dataset.k = k;
+  const put = d => { if (bg.dataset.k !== k) return; bg.classList.toggle('sb', !!d); bg.style.backgroundImage = `url("${d || u}")` };
+  if (SBG.has(k)){ put(SBG.get(k)); return true }
+  const im = new Image(); im.crossOrigin = 'anonymous'; im.referrerPolicy = 'no-referrer';
+  im.onerror = () => put(null);
+  im.onload = () => { let d = null; try{
+    let c = im; for (const [w, h] of [[24, 36], [10, 15], [20, 30], [40, 60], [80, 120]]){ const n = document.createElement('canvas'); n.width = w; n.height = h; const x = n.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, w, h); c = n }
+    const x = c.getContext('2d'); x.fillStyle = 'rgba(7,5,6,.6)'; x.fillRect(0, 0, 80, 120); d = c.toDataURL('image/jpeg', .9) }catch{}
+    if (d){ SBG.set(k, d); if (SBG.size > 80) SBG.delete(SBG.keys().next().value) } put(d) };
+  im.src = k; return true;
+}
+const setBg = (img, u, force) => { const card = img.closest('.cardx,.fyc'), bg = card?.querySelector('.bg'); if (card?.classList.contains('fyc') && softBg(card, u)) return; if (bg && (force || !bg.style.backgroundImage)) bg.style.backgroundImage = `url("${u}")` };
 /* Elemente mit data-pid (Lade-Schimmer) bekommen ihr Cover nachgeladen, Bilder mit data-up werden schärfer */
 function fillPosters(root){
   if (wxIO) root.querySelectorAll('.gi[data-id],.res[data-id]').forEach(x => wxIO.observe(x));
@@ -637,7 +664,7 @@ async function details(it){
   if (j === undefined) return d;                      // JustWatch nicht erreichbar → wie bisher
   const out = mergeDet(d, j);
   if (j){
-    if (!it.a?.length && j.cast.length){ it.a = j.cast.slice(0, 3).map(x => x.n); if (S.items[it.id]){ S.items[it.id].a = it.a; save() } }
+    if (!it.a?.length && j.cast.length){ it.a = j.cast.slice(0, 3).map(x => x.n); if (S.items[it.id]){ S.items[it.id].a = it.a; saveCalm() } }
   }
   return out;
 }
@@ -647,15 +674,20 @@ function kinoStart(j){
   const ds = l.filter(x => x.type === 2 || x.type === 3).map(x => x.release_date.slice(0, 10)).sort();
   return ds.filter(x => x <= now).pop() || ds[0] || null;
 }
-/* TMDB nimmt manchmal eine kleine Vorlage (500–900 px) und rechnet sie hoch → matschig. Dann das beliebteste deutsche Plakat, das wirklich groß ist */
-function sharpPoster(path, l){
-  const own = (l || []).find(p => p.file_path === path); if (!own || own.width >= 1000) return path;
-  const ok = l.filter(p => p.width >= 1000 && p.width / p.height > .64 && p.width / p.height < .72).sort((a, b) => b.vote_count - a.vote_count || b.vote_average - a.vote_average || b.width - a.width)[0];
-  return ok ? ok.file_path : path;
+/* TMDB nimmt oft eine kleine Vorlage (500–1300 px) und rechnet sie hoch → matschig. Dann das beliebteste deutsche Plakat, das wirklich groß ist;
+   gibt es keins, das aus der Originalsprache (lang) oder auf Englisch, zur Not das größte, das da ist */
+function sharpPoster(path, l, lang){
+  const own = (l || []).find(p => p.file_path === path); if (!l?.length || own?.width >= 1400) return path;
+  const ok = l.filter(p => p.width / p.height > .64 && p.width / p.height < .72), best = is => ok.filter(p => p.width >= 1400 && p.iso_639_1 === is).sort((a, b) => b.vote_count - a.vote_count || b.vote_average - a.vote_average || b.width - a.width)[0];
+  const de = best('de'); if (de) return de.file_path;
+  if (own?.width >= 1000) return path;
+  const o = best(lang) || best('en'); if (o) return o.file_path;
+  const big = ok.filter(p => p.iso_639_1).sort((a, b) => b.width - a.width)[0];
+  return big && big.width > (own?.width || 0) * 1.2 ? big.file_path : path;
 }
 /* Fürs Film-Fenster ein anderes Plakat als in der Liste: am liebsten ohne Schrift (der Titel steht ja schon groß da), sonst ein anderes deutsches, sonst bleibt es beim normalen */
 function altPoster(l, not){
-  const ok = (l || []).filter(p => !not.includes(p.file_path) && p.width >= 1000 && p.width / p.height > .64 && p.width / p.height < .72)
+  const ok = (l || []).filter(p => (!p.iso_639_1 || p.iso_639_1 === 'de') && !not.includes(p.file_path) && p.width >= 1280 && p.width / p.height > .64 && p.width / p.height < .72)
     .sort((a, b) => (a.iso_639_1 === 'de') - (b.iso_639_1 === 'de') || b.vote_count - a.vote_count || b.vote_average - a.vote_average || b.width - a.width)[0];
   return ok ? 'https://image.tmdb.org/t/p/w500' + ok.file_path : null;
 }
@@ -665,7 +697,7 @@ let heroAlt = false;
 const heroSlot = it => { const u = heroAlt && altOf(it); return u ? `<img class="poster ld" src="${esc(smallImg(u, 'xl'))}" alt="" referrerpolicy="no-referrer" draggable="false" onload="this.classList.add('ok')" onerror="this.onerror=null;this.src='${esc(smallImg(posterKnown(it), 'xl') || '')}'">` : posterSlot(it, 'poster', 'xl') };
 function usePoster(it, u){
   if (it.poster) it.poster = u;
-  if (S.items[it.id]?.poster){ S.items[it.id].poster = u; save() }
+  if (S.items[it.id]?.poster){ S.items[it.id].poster = u; saveCalm() }
   if (PC[it.id] !== undefined || !it.poster){ PC[it.id] = u; savePC() }
 }
 /* Steht schon ein kleineres Plakat da und es gibt jetzt ein schärferes → erst ganz laden, dann tauschen */
@@ -699,34 +731,33 @@ function snSplit(it, seas){
 async function detailsBase(it){
   if (!S.key) return wdEnrich(it);
   const key = 'd:'+it.id;
-  if (TM[key] && TM[key].v === 9 && Date.now() - TM[key].at < 864e5) return TM[key];
+  if (TM[key] && TM[key].v === 10 && Date.now() - TM[key].at < 864e5) return TM[key];
   const id = await tmdbId(it); if (!id) return wdEnrich(it);
-  const j = await tmdb(`/${it.k==='tv'?'tv':'movie'}/${id}`, {append_to_response:'credits,watch/providers,images' + (it.k === 'tv' ? ',external_ids,episode_groups' : ',release_dates'), include_image_language:'de,null'});
-  const deP = (j.images?.posters || []).filter(p => p.iso_639_1 === 'de');
+  const j = await tmdb(`/${it.k==='tv'?'tv':'movie'}/${id}`, {append_to_response:'credits,watch/providers,images' + (it.k === 'tv' ? ',external_ids,episode_groups' : ',release_dates'), include_image_language:'de,en,null'});
   const pr = j['watch/providers']?.results?.DE || {};
   const IMG = 'https://image.tmdb.org/t/p/';
   const pv = (list, t) => (list||[]).map(p => ({n:p.provider_name, logo:p.logo_path ? IMG+'w92'+p.logo_path : null, t, url:null}));
   const provs = [...pv(pr.flatrate,'abo'), ...pv(pr.free,'gratis'), ...pv(pr.ads,'gratis'), ...pv(pr.rent,'leihen'), ...pv(pr.buy,'kaufen')]
     .filter((p, i, a) => a.findIndex(x => x.n === p.n) === i);
-  let pp = sharpPoster(j.poster_path, deP);
-  const own = deP.find(p => p.file_path === pp);
-  if (own?.width < 780) try{      // auf Deutsch gibt es nur ein kleines → lieber ein scharfes aus dem Original
-    const l = (await tmdb(`/${it.k==='tv'?'tv':'movie'}/${id}/images`, {include_image_language:'en,' + (j.original_language || 'en')})).posters || [];
-    pp = sharpPoster(pp, [own, ...l]);
+  let pp = sharpPoster(j.poster_path, j.images?.posters, j.original_language);
+  const own = j.images?.posters?.find(p => p.file_path === pp);
+  if (!(own?.width >= 1000) && j.original_language && !['de', 'en'].includes(j.original_language)) try{      // nur kleine da → auch in der Originalsprache schauen
+    const l = (await tmdb(`/${it.k==='tv'?'tv':'movie'}/${id}/images`, {include_image_language:j.original_language})).posters || [];
+    pp = sharpPoster(pp, [...(j.images?.posters || []), ...l], j.original_language);
   }catch{}
   const today = new Date().toISOString().slice(0, 10);
-  const d = {v:9, alt:altPoster(j.images?.posters, [pp, j.poster_path]), at:Date.now(), kd:kinoStart(j), imdb:j.imdb_id || j.external_ids?.imdb_id || null,
+  const d = {v:10, alt:altPoster(j.images?.posters, [pp, j.poster_path]), at:Date.now(), kd:kinoStart(j), imdb:j.imdb_id || j.external_ids?.imdb_id || null,
     seas:it.k === 'tv' ? await seasonsOf(j, today) : [],
     castFull:(j.credits?.cast||[]).slice(0,40).map(c => ({n:c.name, r:c.character, img:c.profile_path ? IMG+'w185'+c.profile_path : null})),
     provs, link: pr.link || null,
     prov:[...new Set((pr.flatrate||[]).concat(pr.free||[], pr.ads||[]).map(p=>p.provider_name))],
     plot:j.overview||'', coll:j.belongs_to_collection ? {id:j.belongs_to_collection.id, name:j.belongs_to_collection.name} : null,
     poster:pp ? 'https://image.tmdb.org/t/p/w500'+pp : null};
-  if (pp && (pp !== j.poster_path || !isHQ(posterKnown(it)))) usePoster(it, d.poster);
+  if (pp && posterKnown(it) !== d.poster) usePoster(it, d.poster);
   TM[key] = d; saveTM();
   if (!it.a?.length && d.cast.length) it.a = d.cast.slice(0,3);
   if (d.plot && (!it.p || (!CAT.has(it.id) && (it.pv || 0) < 2))){ it.p = d.plot; it.pv = 2 }
-  if (S.items[it.id]) { S.items[it.id].a = it.a; S.items[it.id].p = it.p; S.items[it.id].pv = it.pv; save(); }
+  if (S.items[it.id]) { S.items[it.id].a = it.a; S.items[it.id].p = it.p; S.items[it.id].pv = it.pv; saveCalm(); }
   return d;
 }
 const provId = name => PROVIDER_MATCH.find(([re]) => re.test(name))?.[1];
@@ -1279,17 +1310,15 @@ function migrateLater(){
 migrateLater(); migrateSeen();
 Object.values(S.items).forEach(dropFakeSeries);      // falsche Reihen aus alten Speicherständen entfernen
 if (mergeTwins()) save();
-let shT = 0;
 function markShown(it, kind){
   if (!it) return;
   const m = S.shown[kind], now = Date.now();
   m[it.id] = now;
-  clearTimeout(shT);
-  shT = setTimeout(() => {
+  whenCalm('shown', () => {
     // Früher belegte jeder Titel zwei Plätze (Kennung + Name): Die Liste war schnell voll und längst Gezeigtes kam wieder. Voll? Dann zuerst die Namen raus
     for (const k of ['d','f']){ const e = Object.entries(S.shown[k]); if (e.length > 3000) e.sort((a,b) => b[0].startsWith('k:') - a[0].startsWith('k:') || a[1]-b[1]).slice(0, e.length - 3000).forEach(([x]) => delete S.shown[k][x]) }
     save();
-  }, 1200);
+  });
 }
 /* Bei „Für dich“ weggewischt: S.skip[id] = [wie oft, wann zuletzt]. Reingeschaut und dann weg zählt halb */
 S.skip ||= {};
@@ -1562,7 +1591,7 @@ function queueNext(it){
 async function fyOrder(r){
   if (r.it.k !== 'movie' || r.ord) return; r.ord = true;
   await tmdbCollection(r.it);
-  const l = recs, i = l.indexOf(r), si = seriesInfo(r.it); if (i < fyIdx + 3 || !(si.earlierNo || si.earlierOpen)) return;
+  const l = recs, i = l.indexOf(r), si = seriesInfo(r.it); if (i < fyIdx + 4 || !(si.earlierNo || si.earlierOpen)) return;
   const ks = ratedKeys(true), m = si.earlierNo ? null : si.earlier.filter(x => !st(x.id) && fyFree(x.id) && !isRatedDup(x, ks)).sort((a, b) => a.n - b.n)[0];
   if (!m || (FYG.length && !fygMatch(m)) || l.some((x, n) => n < i && x.it.id === m.id)) return void l.splice(i, 1);
   const j = l.findIndex(x => x.it.id === m.id); if (j > i) l.splice(j, 1);
@@ -1575,7 +1604,7 @@ async function seriesSoon(){
   if (serRun || !S.key) return; serRun = true;
   await tmReady;
   const l = Object.entries(S.r).filter(([, r]) => WATCH(r.s)).sort((a, b) => b[1].at - a[1].at).map(([id]) => item(id)).filter(x => x?.k === 'movie');
-  for (const it of [...l.slice(0, 30), ...l.slice(30).sort(() => Math.random() - .5).slice(0, 30)]) try{ await tmdbCollection(it) }catch{}
+  for (const it of [...l.slice(0, 30), ...l.slice(30).sort(() => Math.random() - .5).slice(0, 30)]) try{ await new Promise(r => whenCalm('ser', r)); await tmdbCollection(it) }catch{}
   dirty = true;
 }
 $('#undo').onclick = () => {
@@ -1887,7 +1916,7 @@ function fyCard(r, i){
   const it = primeIt(r.it), s = st(it.id);
   const fr = it.f ? `<span class="tag fr">${it.n ? 'Teil ' + it.n : esc(frName(it))}</span>` : '';      // die Reihe steht im Titel und im Film-Fenster, hier reicht der Teil
   const pu = knownPoster(it);
-  return `<div class="fyc${!it.p && noPlot.has(it.id) ? ' noplot' : ''}" data-i="${i}" data-id="${esc(it.id)}"><div class="bg" ${pu ? `style="background-image:url('${esc(pu)}')"` : ''}></div>
+  return `<div class="fyc${!it.p && noPlot.has(it.id) ? ' noplot' : ''}" data-i="${i}" data-id="${esc(it.id)}"><div class="bg" ${pu && !pu.includes('image.tmdb.org') ? `style="background-image:url('${esc(pu)}')"` : ''}></div>
     <div class="in">
       ${(r.reason ??= recReason(r.it)) ? `<p class="reason"><svg viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/></svg><span>${esc(r.reason)}</span></p>` : ''}
       <div class="pwrap">${posterSlot(it)}</div>
@@ -2128,6 +2157,7 @@ function fyPlot(el, it){
 }
 function fyMount(el){
   const it = item(el.dataset.id); if (it) fitTitle(el, cachedDet(it));
+  if (it) softBg(el, knownPoster(it));
   fillPosters(el); fyLong(el); fyStates(el);
   if (!it) return;
   details(it).then(d => {
@@ -2144,28 +2174,42 @@ function fyStates(el){ const id = el.dataset.id, s = st(id);
   if (m && (o?.outerHTML || '') !== h){ o?.remove(); m.insertAdjacentHTML('afterbegin', h); fitMeta(el) }
   el.querySelector('.b-like')?.classList.toggle('on', liked(id));
   el.querySelector('.b-no')?.classList.toggle('on', s === 'dismissed') }
-/* Nur Karten von fyIdx-1 bis fyIdx+2 existieren wirklich */
+/* Nur Karten von fyIdx-1 bis fyIdx+3 existieren wirklich. Gebraucht werden sofort nur die sichtbare und die nächste, der Rest kommt einzeln in ruhigen Momenten dazu */
+let fyTouch = false, fyDy = 0, fyFillT = 0;                 // Finger liegt auf · Versatz der Karten in px
+const fyEl = i => $(`#fy .fyc[data-i="${i}"]`);
+function fyAdd(i){
+  const r = recs[i], old = fyEl(i); if (!r || old?.dataset.id === r.it.id) return; old?.remove();
+  const box = $('#fy'); box.insertAdjacentHTML('beforeend', fyCard(r, i)); const el = box.lastElementChild;
+  el.style.transition = 'none'; el.style.transform = `translate3d(0,${(i - fyIdx) * fyH() + fyDy}px,0)`; fyMount(el);
+}
+function fyFill(){
+  clearTimeout(fyFillT);
+  const i = [0, 1, -1, 2, 3].map(d => fyIdx + d).find(i => i >= 0 && i < recs.length && fyEl(i)?.dataset.id !== recs[i].it.id); if (i === undefined || !recs.length) return;
+  if ((fyTouch || fyBusy) && Math.abs(i - fyIdx) > 1){ fyFillT = setTimeout(fyFill, 120); return }
+  fyAdd(i); fyFillT = setTimeout(fyFill, 60);
+}
 function fySync(upd){
   const box = $('#fy');
   if (fyIdx >= recs.length - 6) fyMore();
-  const want = new Set();
-  for (let i = Math.max(0, fyIdx - 1); i <= Math.min(recs.length - 1, fyIdx + 2); i++) want.add(i);
   box.querySelectorAll('.fyc').forEach(el => {
     const i = +el.dataset.i;
-    if (!want.has(i) || recs[i]?.it.id !== el.dataset.id) el.remove();
-    else { want.delete(i); if (upd) fyStates(el) }
+    if (i < fyIdx - 1 || i > fyIdx + 3 || recs[i]?.it.id !== el.dataset.id) el.remove(); else if (upd) fyStates(el);
   });
-  for (const i of want){ box.insertAdjacentHTML('beforeend', fyCard(recs[i], i)); fyMount(box.lastElementChild) }
-  fyLayout(0, false);
-  const r = recs[fyIdx]; if (r){ fySeen.add(r.it.id); (S.fyAt ||= {})[fyK] = r.it.id; markShown(r.it, 'f'); warmXL(r.it) }
-  warmPosters(recs.slice(fyIdx + 3, fyIdx + 7).map(x => x.it), true);
-  recs.slice(fyIdx + 3, fyIdx + 7).forEach(x => details(x.it).then(() => fyOrder(x)).catch(() => {}));   // Beschreibung & Anbieter vorladen
+  fyAdd(fyIdx); if (upd) fyAdd(fyIdx + 1);
+  if (!fyTouch) fyLayout(0, false);
+  fyFillT = setTimeout(fyFill, 60);
+  const r = recs[fyIdx]; if (r){ fySeen.add(r.it.id); (S.fyAt ||= {})[fyK] = r.it.id; markShown(r.it, 'f') }
+  whenCalm('ahead', () => {                                 // Vorladen erst, wenn man kurz auf einer Karte bleibt
+    const c = recs[fyIdx]; if (c) warmXL(c.it);
+    warmPosters(recs.slice(fyIdx + 4, fyIdx + 8).map(x => x.it), true);
+    recs.slice(fyIdx + 4, fyIdx + 8).forEach(x => details(x.it).then(() => fyOrder(x)).catch(() => {}));   // Beschreibung & Anbieter vorladen
+  }, 250);
 }
-function fyLayout(dy, anim){
-  const h = fyH();
+function fyLayout(dy, anim, ms = 300){
+  const h = fyH(); fyDy = dy;
   $('#fy').querySelectorAll('.fyc').forEach(el => {
     const p = +el.dataset.i - fyIdx;
-    el.style.transition = anim ? 'transform .38s cubic-bezier(.2,.8,.25,1)' : 'none';
+    el.style.transition = anim ? `transform ${ms}ms cubic-bezier(.22,.8,.28,1)` : 'none';
     el.style.transform = `translate3d(0,${p * h + dy}px,0)`;
   });
 }
@@ -2200,21 +2244,26 @@ function fyDesc(card, on){
 }
 new ResizeObserver(() => $$('#fy .fyc').forEach(c => { fyLong(c); fitMeta(c) })).observe($('#fy'));
 /* Ein paar Mal weggewischt oder „Kein Interesse“ → was danach kommt, wird gleich neu sortiert (die nächsten zwei Karten stehen schon) */
-let fyNo = 0, fyRmT = 0;
+let fyNo = 0;
 function fyRemix(){
-  fyNo = 0; dirty = true; clearTimeout(fyRmT);
-  fyRmT = setTimeout(() => { if (cur === 'fuerdich' && dirty && recs.length) buildRecs(Math.min(recs.length, fyIdx + 3)) }, 700);
+  fyNo = 0; dirty = true;
+  whenCalm('mix', () => { if (cur === 'fuerdich' && dirty && recs.length && !fyBusy && !fyTouch){ buildRecs(Math.min(recs.length, fyIdx + 4)); fySync(true) } }, 1000);      // neu mischen dauert: nur wenn man gerade nicht wischt
 }
-function fyGo(dir){
+/* Eine Karte weiter. Läuft die vorige Bewegung noch, geht es direkt von dort weiter – man kann also so schnell wischen, wie man will */
+function fyGo(dir, ms = 300){
   const n = fyIdx + dir;
-  if (!fyBusy && n >= 0 && n < recs.length) $$('#fy .fyc.desc').forEach(c => fyDesc(c, false));
-  if (fyBusy || n < 0 || n >= recs.length){ fyLayout(0, true); return false }
+  if (n < 0 || n >= recs.length){ fySettle(260); return false }
+  $$('#fy .fyc.desc').forEach(c => fyDesc(c, false));
   const a = recs[fyIdx]?.it, b = recs[n]?.it;
+  if (a) fySeen.add(a.id);
   if (dir > 0 && a && skipIt(a) && ++fyNo >= 3) fyRemix(); else if (dir < 0 && b) unskip(b.id);
-  fyBusy = true; fyIdx = n;
-  fyLayout(0, true);
-  clearTimeout(fyBusyT); fyBusyT = setTimeout(() => { fyBusy = false; fySync() }, 390);
-  return true;
+  if (!fyEl(n)){ fyAdd(n); void fyEl(n)?.offsetWidth }
+  fyIdx = n; if (fyIdx >= recs.length - 6) fyMore();
+  fySettle(ms); return true;
+}
+function fySettle(ms){                                      // an den Platz gleiten, danach aufräumen
+  fyBusy = true; fyLayout(0, true, ms); clearTimeout(fyFillT); fyFillT = setTimeout(fyFill, 120);
+  clearTimeout(fyBusyT); fyBusyT = setTimeout(() => { fyBusy = false; fySync() }, ms + 20);
 }
 /* Like (auch per Doppeltipp wie bei TikTok), Kommentare & Teilen (Freunde kommen später), Merken, Nö */
 const FYI = {
@@ -2321,7 +2370,7 @@ shBox.addEventListener('click', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') shClose() });
 /* Wischen mit dem Finger (Handy) */
 {
-  const fy = $('#fy'); let down = false, drag = false, x0 = 0, y0 = 0, dy = 0, pid = null, hist = [], noClick = false, hsw = null;
+  const fy = $('#fy'); let down = false, drag = false, x0 = 0, y0 = 0, dy = 0, y1 = 0, base = 0, pid = null, hist = [], noClick = false, hsw = null;
   // wie bei TikTok: nach links/rechts wischen = zwischen Filme und Serien wechseln
   const hend = e => {
     const h = hsw; hsw = null; if (!h || e.pointerId !== h.pid) return;
@@ -2330,31 +2379,40 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') shClose() })
   };
   fy.addEventListener('pointerup', hend); fy.addEventListener('pointercancel', () => hsw = null);
   fy.addEventListener('pointerdown', e => {
-    if (fyBusy || e.button > 0 || !fy.querySelector('.fyc')) return;
+    if (down || e.button > 0 || !fy.querySelector('.fyc')) return;
     const pl = e.target.closest('.fyc.desc .plot'); if (pl && pl.scrollHeight > pl.clientHeight + 2) return;
-    down = true; drag = false; x0 = e.clientX; y0 = e.clientY; dy = 0; pid = e.pointerId; hist = [[e.timeStamp, e.clientY]];
+    down = fyTouch = true; drag = false; x0 = e.clientX; y0 = e.clientY; dy = base = 0; pid = e.pointerId; hist = [[e.timeStamp, e.clientY]];
+    if (fyBusy){                                            // Karte gleitet noch → genau da festhalten
+      const c = fyEl(fyIdx), m = c && new DOMMatrixReadOnly(getComputedStyle(c).transform); base = m ? m.m42 : 0;
+      clearTimeout(fyBusyT); fyBusy = false; fyLayout(base, false); if (Math.abs(base) > 12){ noClick = true }
+    }
   });
+  const side = () => { down = fyTouch = false; hsw = {x0, y0, pid}; if (base) fySettle(200) };
   fy.addEventListener('pointermove', e => {
     if (!down || e.pointerId !== pid) return;
     const ddy = e.clientY - y0, ddx = e.clientX - x0;
     if (!drag){
-      if (Math.abs(ddy) < 8){ if (Math.abs(ddx) > 14){ down = false; hsw = {x0, y0, pid} } return }
-      if (Math.abs(ddx) > Math.abs(ddy)){ down = false; hsw = {x0, y0, pid}; return }
-      drag = true; try{ fy.setPointerCapture(pid) }catch{}
+      if (Math.abs(ddy) < 8){ if (Math.abs(ddx) > 14) side(); return }
+      if (Math.abs(ddx) > Math.abs(ddy)) return side();
+      drag = true; y1 = e.clientY;                         // ab hier folgt die Karte, ohne die ersten Pixel nachzuholen
+      try{ fy.setPointerCapture(pid) }catch{}
     }
-    dy = ddy;
+    dy = Math.max(-fyH(), Math.min(fyH(), base + e.clientY - y1));
     if ((dy < 0 && fyIdx >= recs.length - 1) || (dy > 0 && fyIdx <= 0)) dy *= .3;    // Gummiband am Anfang/Ende
-    hist.push([e.timeStamp, e.clientY]); if (hist.length > 5) hist.shift();
+    hist.push([e.timeStamp, e.clientY]); while (hist.length > 2 && e.timeStamp - hist[0][0] > 90) hist.shift();
     fyLayout(dy, false);
   });
   const end = e => {
     if (!down || e.pointerId !== pid) return;
-    down = false;
-    if (!drag) return;
+    down = fyTouch = false;
+    if (noClick) setTimeout(() => noClick = false, 80);
+    if (!drag){ if (base) fySettle(220); else if (!fyBusy) fySync(); return }
     drag = false; noClick = true; setTimeout(() => noClick = false, 80);
-    const [ta, ya] = hist[0], v = (e.clientY - ya) / Math.max(1, e.timeStamp - ta), h = fyH();   // v in px/ms
-    const d = (dy < -h * .18 || v < -.4) ? 1 : (dy > h * .18 || v > .4) ? -1 : 0;
-    if (!d || !fyGo(d)) fyLayout(0, true); else buzz(6);
+    /* Tempo der letzten Zehntelsekunde entscheidet zuerst: Ein kurzer, schneller Schubs reicht. Je schneller der Finger, desto schneller gleitet die Karte */
+    const [ta, ya] = hist[0], v = e.type === 'pointerup' && e.timeStamp - hist.at(-1)[0] < 90 ? (e.clientY - ya) / Math.max(8, e.timeStamp - ta) : 0, h = fyH();   // v in px/ms
+    const d = e.type !== 'pointerup' ? 0 : v < -.22 ? 1 : v > .22 ? -1 : dy < -h * .2 ? 1 : dy > h * .2 ? -1 : 0;
+    const way = h - Math.min(h, Math.abs(dy)), ms = Math.abs(v) > .22 ? Math.max(190, Math.min(320, way / Math.abs(v) * 1.5)) : 280;
+    if (!d) fySettle(260); else if (fyGo(d, ms)) buzz(6);
   };
   fy.addEventListener('pointerup', end); fy.addEventListener('pointercancel', end);
   fy.addEventListener('click', e => { if (noClick){ e.stopPropagation(); e.preventDefault() } }, true);
@@ -4472,15 +4530,19 @@ $('#nav').addEventListener('click', e => {
 });
 /* Für dich am Computer: eine Karte pro Mausrad-Bewegung / Pfeiltaste, wie TikTok */
 {
-  const fy = $('#fy'); let acc = 0, accT;
+  const fy = $('#fy'); let acc = 0, last = 0, lastA = 0, goT = 0, lock = false;
   fy.addEventListener('wheel', e => {
     if (e.ctrlKey) return;
     const pl = e.target.closest('.fyc.desc .plot');
     if (pl && pl.scrollHeight > pl.clientHeight + 2) return;      // Text scrollen
     e.preventDefault();
-    if (fyBusy) return;
-    acc += e.deltaY; clearTimeout(accT); accT = setTimeout(() => acc = 0, 180);
-    if (Math.abs(acc) > 60){ const d = Math.sign(acc); acc = 0; fyGo(d) }
+    const now = e.timeStamp, dt = now - last, a = Math.abs(e.deltaY), go = () => { goT = now; acc = 0; fyGo(Math.sign(e.deltaY)) };
+    last = now; if (!a) return;
+    if (e.deltaMode || a % 100 === 0 || a % 120 === 0){ if (now - goT > 90) go(); return }      // Mausrad: jede Raste eine Karte, auch schnell hintereinander
+    // Touchpad: ein Wisch = eine Karte, der Nachlauf zählt nicht; ein neuer Wisch wird sofort erkannt
+    if (dt > 140 || (lock && a > lastA * 1.5 + 8 && now - goT > 160)){ lock = false; acc = 0 }
+    lastA = a; if (lock) return;
+    acc += e.deltaY; if (Math.abs(acc) > 36){ lock = true; go() }
   }, {passive:false});
   document.addEventListener('keydown', e => {
     if (cur !== 'fuerdich' || detIt || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
@@ -4719,6 +4781,8 @@ function showIntro(){
     if (needAuth()) showAuth();
   };
 }
+/* iPhone: Das Intro läuft auf derselben Seite wie die App. Nachladen und Abgleichen fängt deshalb erst an, wenn es weg ist */
+const boot = window.fsCalm ? Promise.race([window.fsGone, new Promise(r => setTimeout(r, 7000))]) : Promise.resolve();
 const startReady = Promise.all([Promise.race([bkReady, new Promise(r => setTimeout(r, 1500))]), authFromLink.catch(() => {}), Promise.race([idbRestore, new Promise(r => setTimeout(r, 1500))])]);
 startReady.then(() => {
   window.fsStarted = true;
@@ -4728,7 +4792,7 @@ startReady.then(() => {
   if (AUTH || Object.keys(S.r).length) S.intro = true;
   if (needAuth()) showAuth();
   else if (!S.intro) showIntro();
-  if (AUTH){ syncFromCloud(); loadUn() }
+  if (AUTH) boot.then(() => { syncFromCloud(); loadUn() });
 });
 /* Als App installierbar (Startbildschirm), offline-fähig */
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -4738,14 +4802,16 @@ Promise.race([Promise.all([tmReady, pplLoaded]), new Promise(r => setTimeout(r, 
   const img = $('.view.on .poster');
   Promise.race([img?.decode ? img.decode().catch(() => {}) : null, new Promise(r => setTimeout(r, window.fsCalm ? 0 : 150))]).then(() => window.fsShown?.());      // lädt das Poster länger: egal, der Zoom dauert knapp eine Sekunde, bis man es sieht
 });
-loadTrending(); loadFresh(); loadHype();
-setTimeout(() => loadTmdbNos().catch(() => {}), 4000);
-setTimeout(() => loadPeople().catch(() => {}), 2500);
+boot.then(() => {
+  loadTrending(); loadFresh(); loadHype();
+  setTimeout(() => whenCalm('nos', () => loadTmdbNos().catch(() => {})), 4000);
+  setTimeout(() => whenCalm('ppl', () => loadPeople().catch(() => {})), 2500);
+});
 /* Liste, Likes & Lieblingsfilme im Hintergrund vorladen → beim Öffnen des Profils sind die Cover sofort da */
-setTimeout(() => {
+boot.then(() => setTimeout(() => {
   const L = listIds('all', ''), lk = likedIds(), fv = [...(S.profile.favs || []), ...(S.profile.favS || [])].map(item);
   if (fv.length) new Image().src = 'icons/gold.webp';      // Goldgrund für die Lieblingsfilme (17 KB), damit er beim Antippen da ist
   warmPosters([...fv, ...L.slice(0, 24), ...lk.slice(0, 12)], false);
   warmPosters([...L.slice(24, 300), ...lk.slice(12, 100)], false, false);     // nur die Adressen, Bilder erst beim Hinschauen
-}, 1200);
+}, 1200));
 }
