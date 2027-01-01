@@ -1967,14 +1967,21 @@ function fyTabs(){
   const on = $('#fytabs button.on'), bar = $('#fytabs i');
   if (on && bar && on.offsetWidth){ bar.style.width = (on.offsetWidth * .38) + 'px'; bar.style.transform = `translateX(${on.offsetLeft + on.offsetWidth * .31}px)` }
 }
-function fySwitch(k){
-  if (k === fyK || fyBusy) return fyTabs();
+function fySwitch(k, card){                                  // card = schon fertig rübergezogene Karte, bleibt einfach stehen
+  if (k === fyK || (fyBusy && !card)) return fyTabs();
   FYS[fyK] = {recs, rest:fyRest, idx:fyIdx};
   fyK = k; S.fyK = k; save();
   const o = FYS[k]; recs = o?.recs || []; fyRest = o?.rest || []; fyIdx = o?.idx || 0;
   const box = $('#fy'); box.innerHTML = '';
-  box.classList.remove('swl', 'swr'); void box.offsetWidth; box.classList.add(k === 'tv' ? 'swl' : 'swr');
+  box.classList.remove('swl', 'swr'); if (card) box.append(card); else { void box.offsetWidth; box.classList.add(k === 'tv' ? 'swl' : 'swr') }
   renderFY(true); fyTabs(); fyEnrichSoon(); fyFame();
+}
+/* Den anderen Feed (Filme/Serien) schon mal zusammenstellen, ohne umzuschalten */
+function fyPeek(k){
+  if (FYS[k]?.recs?.length || k === fyK) return FYS[k];
+  const was = [recs, fyRest, fyIdx, fyK, dirty];
+  try{ fyK = k; recs = []; fyRest = []; fyIdx = 0; buildRecs(0); FYS[k] = {recs, rest:fyRest, idx:0} }finally{ [recs, fyRest, fyIdx, fyK, dirty] = was }
+  return FYS[k];
 }
 $('#fytabs').onclick = e => { const b = e.target.closest('button[data-k]'); if (b) fySwitch(b.dataset.k) };
 /* Genres oben rechts: mehrere wählbar (alle müssen passen). Neben den Grund-Genres gibt es Unter-Genres
@@ -2382,15 +2389,9 @@ shBox.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') shClose() });
 /* Wischen mit dem Finger (Handy) */
+let fyAside = null;
 {
-  const fy = $('#fy'); let down = false, drag = false, x0 = 0, y0 = 0, dy = 0, y1 = 0, base = 0, pid = null, hist = [], noClick = false, hsw = null;
-  // wie bei TikTok: nach links/rechts wischen = zwischen Filme und Serien wechseln
-  const hend = e => {
-    const h = hsw; hsw = null; if (!h || e.pointerId !== h.pid) return;
-    const dx = e.clientX - h.x0, dy2 = e.clientY - h.y0;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy2) * 1.5){ noClick = true; setTimeout(() => noClick = false, 80); buzz(); fySwitch(dx < 0 ? 'tv' : 'movie') }
-  };
-  fy.addEventListener('pointerup', hend); fy.addEventListener('pointercancel', () => hsw = null);
+  const fy = $('#fy'); let down = false, drag = false, x0 = 0, y0 = 0, dy = 0, y1 = 0, base = 0, pid = null, hist = [], noClick = false;
   fy.addEventListener('pointerdown', e => {
     if (down || e.button > 0 || !fy.querySelector('.fyc')) return;
     const pl = e.target.closest('.fyc.desc .plot'); if (pl && pl.scrollHeight > pl.clientHeight + 2) return;
@@ -2400,7 +2401,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') shClose() })
       clearTimeout(fyBusyT); fyBusy = false; fyLayout(base, false); if (Math.abs(base) > 12){ noClick = true }
     }
   });
-  const side = () => { down = fyTouch = false; hsw = {x0, y0, pid}; if (base) fySettle(200) };
+  const side = fyAside = () => { if (!down || drag) return; down = fyTouch = false; if (base) fySettle(200) };      // geht zur Seite → übernimmt das Rüberziehen (pager)
   fy.addEventListener('pointermove', e => {
     if (!down || e.pointerId !== pid) return;
     const ddy = e.clientY - y0, ddx = e.clientX - x0;
@@ -2790,7 +2791,9 @@ async function alike(it){
 $('#results').addEventListener('click', e => { const b = e.target.closest('[data-pall]'); if (!b) return; e.stopPropagation();
   Object.assign(F, {k:'', g:[], yr:'', actor:'', dir:'', sort:'pop', [b.dataset.pall]:b.dataset.pn}); $('#q').value = ''; $('#q').blur(); renderFChips(); search('') }, true);
 const QSTOP = new Set('der die das den dem ein eine einen von vom mit wo und in im am an auf the of and film filme serie serien'.split(' '));
+let resSig = ''; const rateSig = () => Object.values(S.r).reduce((m, r) => Math.max(m, r.at || 0), 0) + '|' + Object.keys(S.r).length + '|' + Object.values(S.likes || {}).reduce((m, t) => m + t, 0);      // ändert sich bei jeder Bewertung
 async function search(q){
+  resSig = rateSig();
   const tok = ++qTok, box = $('#results'), nq = norm(q);
   gbarMark(q); searchMode();
   if (fActive()) return filterSearch(q);
@@ -3591,7 +3594,7 @@ function closeDetail(dy = 0, drag = null, fade){      // fade = nur ausblenden, 
   const done = () => { $('#det .dbox').scrollTop = 0; d.hidden = true; d.classList.remove('on', 'closing', 'pop', 'zoom', 'zin', 'zout'); dragReset() };
   if (back) return back.then(me => { if (!detIt) done(); me.stop() });
   zoomA?.stop(); d.classList.remove('zoom');
-  if (drag) d.style.setProperty('--cx', drag.x + 'px');
+  if (drag) d.style.setProperty('--cx', drag.x + 'px'); else if (dy) d.style.setProperty('--cy', dy + 60 + 'px');      // von da, wo der Finger losgelassen hat, weiter nach unten
   d.classList.add('closing');
   d.classList.remove('on');
   setTimeout(() => { if (!detIt) done() }, 360);
@@ -3602,7 +3605,7 @@ $('#det').addEventListener('click', e => { if (e.target.id === 'det') closeDetai
 function dragReset(){
   const d = $('#det'), b = $('#det .dbox');
   for (const p of ['transform', 'transition', 'border-radius']) b.style.removeProperty(p);
-  d.style.removeProperty('background'); d.style.removeProperty('--cx');
+  d.style.removeProperty('background'); d.style.removeProperty('--cx'); d.style.removeProperty('--cy');
 }
 {
   const det = $('#det'), box = $('#det .dbox'); let g = null, noClick = false;
@@ -3633,7 +3636,7 @@ function dragReset(){
   const up = e => {
     if (!g || g.id !== e.pointerId) return;
     const {on, v, t0, pose:p} = g; g = null; if (!on) return;
-    if (on === 'y'){ dragReset(); if (v > 110) closeDetail(v); return }
+    if (on === 'y'){ if (v > 110) closeDetail(v); else dragReset(); return }
     noClick = true; setTimeout(() => noClick = false, 80);
     if (e.type === 'pointerup' && p && (v > box.clientWidth * .28 || (v > 40 && v / Math.max(1, e.timeStamp - t0) > .5))) return closeDetail(0, p);
     const t = box.style.transform; dragReset();
@@ -3643,7 +3646,9 @@ function dragReset(){
   box.addEventListener('click', e => { if (noClick){ e.stopPropagation(); e.preventDefault() } }, true);
 }
 /* Mit dem Finger nach unten: ganz oben ziehen schließt den Film. Auch wenn man von weiter unten hochscrollt und oben einfach weiterzieht.
+   Mit Widerstand: Die Seite folgt dem Finger immer zäher. Hochscrollen mit Schwung allein schließt nie, da muss man oben noch ein gutes Stück weiterziehen.
    Eigene Touch-Ereignisse, weil der Browser die anderen abbricht, sobald er selbst scrollt */
+const PULL = {top:150, scroll:260, free:30}, pullY = v => 260 * (1 - 1 / (v * .5 / 260 + 1));      // so weit muss der Finger: direkt von oben / nach dem Hochscrollen (die ersten Pixel zählen da nicht)
 {
   const box = $('#det .dbox'); let T = null;
   const back = () => { const t = box.style.transform; dragReset(); if (t) box.animate([{transform:t}, {transform:'none'}], {duration:240, easing:'cubic-bezier(.2,.85,.25,1)'}) };
@@ -3661,17 +3666,18 @@ function dragReset(){
       if (T.base === null || p.clientY < T.base) T.base = p.clientY;
       const d = p.clientY - T.base; if (d <= 0) return;
       if (e.cancelable) e.preventDefault();
-      if (d < 8 || !T.dir) return;
-      T.on = true; T.base = p.clientY; zoomA?.stop(); box.style.transition = 'none';
+      if (d < (T.top ? 8 : PULL.free) || !T.dir) return;
+      T.on = true; T.base = p.clientY; zoomA?.stop(); box.getAnimations().forEach(x => x.cancel()); box.style.transition = 'none';
     }
     if (e.cancelable) e.preventDefault();
     T.v = Math.max(0, p.clientY - T.base); T.h.push([e.timeStamp, T.v]); while (T.h.length > 2 && e.timeStamp - T.h[0][0] > 100) T.h.shift();
-    box.style.transform = `translateY(${T.v}px)`;
+    box.style.transform = `translateY(${pullY(T.v).toFixed(1)}px)`;
+    const ok = T.v > (T.top ? PULL.top : PULL.scroll); if (ok !== T.ok){ T.ok = ok; if (ok) buzz() }      // ab hier schließt es beim Loslassen
   }, {passive:false});
   const end = e => {
     const t = T; T = null; if (!t?.on) return;
     const [a, b] = [t.h[0], t.h.at(-1)], v = b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
-    if (e.type === 'touchend' && detIt && (t.v > (t.top ? 90 : 110) || (t.top && t.v > 40 && v > .5))){ dragReset(); closeDetail(t.v) } else back();
+    if (e.type === 'touchend' && detIt && (t.ok || (t.top && t.v > 90 && v > 1.1))) closeDetail(pullY(t.v)); else back();      // nicht erst zurücksetzen, sonst blitzt der Film für ein Bild an seinem alten Platz auf
   };
   box.addEventListener('touchend', end); box.addEventListener('touchcancel', end);
 }
@@ -3715,7 +3721,9 @@ const POPCORN = `<svg class="popc" viewBox="0 0 220 120" aria-hidden="true">
   </g>
 </svg>`;
 const likedIds = () => Object.entries(S.likes || {}).filter(([, t]) => t > 0).sort((a,b) => b[1] - a[1]).map(([id]) => item(id)).filter(Boolean);
+let profSig = ''; const profNow = () => rateSig() + '|' + JSON.stringify(S.profile).length;
 function renderProfile(){
+  profSig = profNow(); $('.pbody').style.minHeight = '';
   const p = S.profile;
   $('#pname').value = p.name || '';
   $('#avinit').textContent = (p.name || '?').trim().charAt(0).toUpperCase() || '?';
@@ -3825,14 +3833,6 @@ function setAll(on){                                       // stellt nur um, gez
   return () => { PROF.scrollTop = on ? 0 : topWas; PROF.animate([{transform:`translateX(${on ? 60 : -40}px)`, opacity:0}, {transform:'none', opacity:1}], {duration:300, easing:'cubic-bezier(.2,.85,.25,1)'}) };
 }
 $('#allback').onclick = allBack;
-// nach rechts wischen führt auch zurück, egal wo auf der Seite
-{
-  let g = null, eat = false; const V = $('#v-profil');
-  V.addEventListener('pointerdown', e => { eat = false; g = allMode && e.isPrimary ? {x:e.clientX, y:e.clientY} : null }, true);
-  V.addEventListener('pointerup', e => { if (!g || !allMode) return; const dx = e.clientX - g.x, dy = e.clientY - g.y; g = null; if (dx > 60 && dx > Math.abs(dy) * 1.5){ eat = true; buzz(); allBack() } }, true);
-  V.addEventListener('pointercancel', () => g = null, true);
-  V.addEventListener('click', e => { if (eat && e.detail){ eat = false; e.stopPropagation(); e.preventDefault() } }, true);
-}
 $('#stats').onclick = e => { const g = e.target.closest('[data-go]')?.dataset.go; if (g === 'loved') setProfTab('loved'); else if (g) goAll(g) };
 function markSeen(it, on){                                 // von Hand rein oder raus; at + 1, damit andere Geräte es übernehmen
   const r = S.r[it.id]; if (!r) return; r.w = on ? Date.now() : 0; r.at = (r.at || 0) + 1; save();
@@ -3964,24 +3964,35 @@ function listNow(){
   return {q, ids:gN ? all.filter(it => (it.g||[]).some(g => listG.has(g))) : all, plus:!likes && listTab === 'all' && !q && !gN && !listK && !listSort};
 }
 const listTiles = l => l.map(it => tileHTML(it, listTab === 'all' && profTab === 'list')).join('');
-function renderList(){
+/* Inhalt eines Reiters, ohne ihn zu öffnen (beim Rüberziehen sieht man beide) */
+function tabHTML(t){
+  const was = [profTab, listTab, listK, listSort, listShown], g = [...listG], q = $('#lq').value;
+  try{ profTab = t; listTab = listBase(); listK = listSort = ''; listShown = LSTEP; listG.clear(); $('#lq').value = ''; return listHTML() }
+  finally{ [profTab, listTab, listK, listSort, listShown] = was; g.forEach(x => listG.add(x)); $('#lq').value = q }
+}
+function listHTML(){
+  if (profTab === 'recent') return recentHTML();
+  const {q, ids, plus} = listNow(), filtered = q || listG.size || listK || listTab !== listBase();
+  return ids.length || plus ? (plus ? PLUS_TILE : '') + listTiles(ids.slice(0, listShown - plus))
+    : filtered ? '<p class="hint" style="grid-column:1/-1">Nichts gefunden.</p>'
+    : `<div class="pempty">${POPCORN}<b>Noch nichts hier.</b><small>${profTab === 'likes' ? 'Tipp bei „Für dich“ auf 🔖' : 'Filme, die dich umgehauen haben, bekommen 5 Popcorns'}</small></div>`;
+}
+function renderList(nodes){                                  // nodes = fertig rübergezogene Kacheln, werden nur übernommen
+  const fill = () => { const L = $('#list'); if (nodes) L.replaceChildren(...nodes); else { L.innerHTML = listHTML(); fillPosters(L) } };
   $$('#ptabs button').forEach(b => b.classList.toggle('on', b.dataset.t === profTab));
   $('#ptabs').dataset.i = PTABS.indexOf(profTab);
   LHEAD.classList.toggle('rc', profTab === 'recent'); renderAllGo();
-  if (profTab === 'recent'){ $('#list').innerHTML = recentHTML(); return fillPosters($('#list')) }
+  if (profTab === 'recent') return fill();
   if (allMode) $('#alln').textContent = listIds('all', '').length;
-  const {q, ids, plus} = listNow(), gN = listG.size, filtered = q || gN || listK || listTab !== listBase();
+  listNow(); const gN = listG.size;
   // Eine Zeile: Filter · Filme | Serien · Sortieren
   const fl = [listTab !== listBase() ? pkn(NUM[listTab]) : '', gN ? (gN === 1 ? esc([...listG][0]) : gN + ' Genres') : ''].filter(Boolean).join(' '), F2 = $('#lkind .fbtn2'), L = $('#lkind .lks'), so = $('#lkind .lsort');
   F2.classList.toggle('on', !!fl); F2.querySelector('span').innerHTML = fl || 'Filter'; F2.setAttribute('aria-label', 'Filter' + (fl ? ' (aktiv)' : ''));
   L.dataset.on = listK; L.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.k === listK); b.setAttribute('aria-pressed', b.dataset.k === listK) });
   so.classList.toggle('on', !!listSort); so.setAttribute('aria-label', 'Sortieren: ' + LSORT[listSort]);
   $('#lq').placeholder = profTab === 'likes' ? 'In deiner Watchlist suchen' : 'Titel suchen';
-  $('#list').innerHTML = ids.length || plus ? (plus ? PLUS_TILE : '') + listTiles(ids.slice(0, listShown - plus))
-    : filtered ? '<p class="hint" style="grid-column:1/-1">Nichts gefunden.</p>'
-    : `<div class="pempty">${POPCORN}<b>Noch nichts hier.</b><small>${profTab === 'likes' ? 'Tipp bei „Für dich“ auf 🔖' : 'Filme, die dich umgehauen haben, bekommen 5 Popcorns'}</small></div>`;
   $('#lexp').classList.toggle('filt', !!(gN || listK || listSort || listTab !== listBase()));
-  fillPosters($('#list'));
+  fill();
 }
 PROF.addEventListener('scroll', () => {
   PROF.classList.toggle('stuck', PROF.scrollTop > 0 && LHEAD.offsetTop - PROF.scrollTop <= (parseFloat(getComputedStyle(LHEAD).top) || 0) + 1);
@@ -4005,18 +4016,6 @@ function setProfTab(t){
   $('#list').animate([{transform:`translateX(${dir * 40}px)`, opacity:0}, {transform:'none', opacity:1}], {duration:320, easing:'cubic-bezier(.2,.8,.2,1)'});
 }
 $('#ptabs').onclick = e => { const b = e.target.closest('button'); if (b) setProfTab(b.dataset.t) };
-/* zur Seite wischen = Tab wechseln (wie bei TikTok) */
-{
-  let x0 = null, y0 = 0;
-  const el = $('#list');
-  el.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY });
-  el.addEventListener('pointerup', e => {
-    if (x0 === null || allMode) return; const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5){ buzz(); setProfTab(PTABS[Math.max(0, Math.min(2, PTABS.indexOf(profTab) + (dx < 0 ? 1 : -1)))]); el.dataset.sw = '1'; setTimeout(() => delete el.dataset.sw, 50) }
-  });
-  el.addEventListener('pointercancel', () => x0 = null);
-  el.addEventListener('click', e => { if (el.dataset.sw){ e.stopImmediatePropagation(); e.preventDefault() } }, true);
-}
 sheetDrag($('#sheet'), '.grab,#sheetc>h3', closeSheet);
 sheetDrag($('.shp'), '.grab,.sht', shClose);
 const listChanged = () => { listShown = LSTEP; renderList(); listTop() };
@@ -4508,8 +4507,8 @@ function route(){
   placePill();
   if (v === 'entdecken'){ cleanDeck(); fillDeck() }
   if (v === 'fuerdich'){ renderFY(true); fyFame(); tmdbRecs(); fyEnrichSoon() }   // wie TikTok: man landet wieder beim selben Film
-  if (v === 'suche') search($('#q').value);
-  if (v === 'profil'){ if (prev !== v && prev !== 'entdecken'){ listReset(); listTools(false); PROF.scrollTop = 0; fanDeal() } const ani = setAll(h === 'gesehen'); renderProfile(); ani?.(); if (prev !== v || ani) $('#allgo').animate([{transform:'translate(-50%,70px) scale(.85)', opacity:0}, {transform:'translate(-50%,-5px) scale(1.02)', opacity:1, offset:.65}, {transform:'translate(-50%,0)', opacity:1}], {duration:520, delay:prev !== v ? 180 : 60, easing:'cubic-bezier(.2,.8,.3,1)', fill:'backwards'}) }
+  if (v === 'suche' && !(swiped && $('#results').children.length && resSig === rateSig())) search($('#q').value);
+  if (v === 'profil' && !swiped){ if (prev !== v && prev !== 'entdecken'){ listReset(); listTools(false); PROF.scrollTop = 0; fanDeal() } const ani = setAll(h === 'gesehen'); renderProfile(); ani?.(); if (prev !== v || ani) $('#allgo').animate([{transform:'translate(-50%,70px) scale(.85)', opacity:0}, {transform:'translate(-50%,-5px) scale(1.02)', opacity:1, offset:.65}, {transform:'translate(-50%,0)', opacity:1}], {duration:520, delay:prev !== v ? 180 : 60, easing:'cubic-bezier(.2,.8,.3,1)', fill:'backwards'}) }
 }
 /* Neu laden: Inhalt schrumpft weg, Lade-Kreis, neue Titel wachsen rein – erst wenn deren Cover geladen sind */
 /* Popcorn wie beim Emoji: bauschige weiße Wölkchen, goldene Schale, Glanzpunkte.
@@ -4716,6 +4715,124 @@ $('#nav').addEventListener('click', e => {
   });
 }
 window.addEventListener('hashchange', route);
+/* ---------- Rüberziehen ----------
+   Filme | Serien | Suche | Profil (Zuletzt | Richtig gut | Watchlist) liegen nebeneinander. Die Seite hängt am Finger, man sieht beide gleichzeitig.
+   Loslassen: über die Hälfte oder mit Schwung = rüber, sonst zurück. Auf „Sammlung“ zieht man genauso zurück ins Profil. */
+let swiped = false;                                          // route() weiß: Die Seite steht schon fertig da
+{
+  const V = $('#views'); let g = null, noClick = false;
+  const ICB = 'cubic-bezier(.22,.8,.28,1)', mix = (a, b, p) => a + (b - a) * p;
+  const ghostAt = (html, cls, css) => { const e = document.createElement('div'); e.className = cls; e.style.cssText = css; e.innerHTML = html; return e };
+  /* Wohin geht es von hier? dir 1 = nach rechts weiter, -1 = zurück */
+  const aim = (dir, el) => {
+    if (cur === 'fuerdich'){ if (dir > 0) return fyK === 'movie' ? feed('tv') : view('suche'); return fyK === 'tv' ? feed('movie') : {a:$('#fy')} }
+    if (cur === 'suche') return view(dir > 0 ? 'profil' : 'fuerdich');
+    if (cur !== 'profil') return null;
+    if (allMode) return dir < 0 ? back() : {a:PROF};
+    const i = PTABS.indexOf(profTab);
+    if (!el.closest('.pbody')) return dir < 0 ? view('suche') : null;
+    return dir > 0 ? (i < 2 ? tab(i + 1) : {a:$('#list')}) : i ? tab(i - 1) : view('suche');
+  };
+  const view = v => {
+    const a = $('#v-' + cur), b = $('#v-' + v), tabs = navTabs(), A = pillBox(tabs.find(x => x.dataset.v === cur)), B = pillBox(tabs.find(x => x.dataset.v === v));
+    b.classList.add('vnext');
+    if (v === 'suche'){ sOpen = false; searchMode() }
+    if (v === 'profil'){
+      const old = allMode || listK || listSort || listG.size || $('#lq').value || listTab !== listBase() || profSig !== profNow() || !$('#list').children.length;
+      if (allMode) setAll(false); else if (old) listReset(); listTools(false); if (old) renderProfile(); PROF.scrollTop = 0; fanDeal();
+    }
+    return {a, b, at:p => { P.tx = mix(A.x, B.x, p); P.tw = mix(A.w, B.w, p); pillKick() }, aim:on => $$('#nav a').forEach(x => x.classList.toggle('on', x.dataset.v === (on ? v : cur))),
+      ok(){ window.history.pushState(null, '', '#' + v); swiped = true; try{ route() }finally{ swiped = false } }, end(){ b.classList.remove('vnext'); placePill() }};
+  };
+  const feed = k => {
+    const a = $('#fy'), o = fyPeek(k), i = o?.idx || 0, r = o?.recs?.[i], b = ghostAt(r ? fyCard(r, i) : '', 'fy', 'position:absolute;inset:0'), bar = $('#fytabs i'), T = x => $(`#fytabs button[data-k=${x}]`), box = t => [t.offsetLeft + t.offsetWidth * .31, t.offsetWidth * .38], A = box(T(fyK)), B = box(T(k));
+    a.after(b); const c = b.firstElementChild; if (c){ c.style.transform = 'none'; fyMount(c) }
+    return {a, b, at:(p, ms) => { bar.style.transition = ms ? `transform ${ms}ms ${ICB},width ${ms}ms ${ICB}` : 'none'; bar.style.transform = `translateX(${mix(A[0], B[0], p)}px)`; bar.style.width = mix(A[1], B[1], p) + 'px' }, aim:on => $$('#fytabs button').forEach(x => x.classList.toggle('on', x.dataset.k === (on ? k : fyK))),
+      ok(){ fySwitch(k, c || undefined) }, end(){ b.remove(); bar.style.transition = ''; fyTabs() }};
+  };
+  /* Reiter im Profil. Nur „Zuletzt“ hat kein Suchfeld: Dann fährt es mit der Liste rein oder raus, zu der es gehört */
+  const tab = i => {
+    const t = PTABS[i], i0 = PTABS.indexOf(profTab), a = $('#list'), bar = $('#ptabs i'), add = $('#addseen'), exp = LHEAD.classList.contains('exp'), rc0 = i0 === 0, rc1 = i === 0;
+    const top = $('#v-profil .hero').offsetHeight - (parseFloat(getComputedStyle(LHEAD).top) || 0), s0 = PROF.scrollTop, shift = s0 - Math.min(s0, top), s1 = s0 - shift;
+    const w = ghostAt('', '', 'position:relative;height:0'), b = ghostAt(tabHTML(t), 'grid', 'position:absolute;left:0;right:0;align-content:start'); let sb = null, dh = 0;
+    if (rc0 !== rc1){
+      LHEAD.classList.remove('rc'); if (rc0) LHEAD.classList.remove('exp');
+      const h = LHEAD.offsetHeight, y = LHEAD.querySelector('.lsr').offsetTop, full = a.offsetTop, q = $('#lq').value;
+      sb = LHEAD.cloneNode(true); sb.querySelectorAll('.allhd,.ptabs').forEach(x => x.remove()); sb.querySelector('#lq').value = rc0 ? '' : q;
+      LHEAD.classList.add('rc'); dh = full - a.offsetTop;      // so viel höher ist der Kopf mit Suchfeld
+      sb.style.cssText = `position:absolute;z-index:2;left:0;right:0;top:${dh - h + y + shift}px;height:${h - y}px`;
+      if (!rc0) w.style.height = dh + 'px';
+    }
+    b.style.top = (rc0 ? dh : 0) + shift + 'px';
+    w.append(b); if (sb) w.append(sb); a.before(w); PROF.scrollTop = s0; fillPosters(b);
+    if (sb){ add.hidden = false; add.style.opacity = rc0 ? 1 : 0 }
+    return {a, b, plus:sb && [sb, rc0 ? 'b' : 'a'], at:(p, ms) => {
+        bar.style.transition = ms ? `left ${ms}ms ${ICB}` : 'none'; bar.style.left = (mix(i0, i, p) + .5) * 100 / 3 + '%';
+        if (sb){ add.style.transition = ms ? `opacity ${ms}ms` : 'none'; add.style.opacity = rc1 ? p : 1 - p }
+      }, aim:on => $$('#ptabs button').forEach(x => x.classList.toggle('on', x.dataset.t === (on ? t : profTab))),
+      ok(){
+        profTab = t; listReset(); listTools(false); renderList([...b.childNodes]); w.style.height = 0;
+        $('.pbody').style.minHeight = s1 ? s1 + PROF.clientHeight - $('#v-profil .hero').offsetHeight + 'px' : ''; PROF.scrollTop = s1;      // kurze Liste: die Seite rutscht trotzdem nicht weg
+      }, end(yes){
+        w.remove(); bar.style.left = ''; void bar.offsetWidth; bar.style.transition = add.style.transition = add.style.opacity = '';
+        if (!yes){ LHEAD.classList.toggle('rc', rc0); LHEAD.classList.toggle('exp', exp); renderAllGo() }
+        PROF.scrollTop = yes ? s1 : s0;
+      }};
+  };
+  const back = () => {                                       // Sammlung → Profil: Das Profil liegt darunter und kommt mit
+    const t = tabWas, b = PROF.cloneNode(true), L = b.querySelector('#list'); b.classList.remove('all', 'stuck'); b.querySelector('.lhead').classList.toggle('rc', t === 'recent'); b.querySelector('.lhead').classList.remove('exp');
+    b.querySelector('#ptabs').dataset.i = PTABS.indexOf(t); b.querySelectorAll('#ptabs button').forEach(x => x.classList.toggle('on', x.dataset.t === t));
+    L.innerHTML = tabHTML(t); b.classList.add('pclone'); PROF.after(b); PROF.classList.add('pover'); fillPosters(L); b.scrollTop = topWas;
+    return {a:PROF, b, by:.3, ok(){ const y = topWas; setAll(false); window.history.replaceState(null, '', '#profil'); renderList([...L.childNodes]); PROF.scrollTop = y; for (const x of [$('#allgo'), $('#addseen')]) x.animate([{opacity:0}, {opacity:1}], {duration:220, easing:'ease-out'}) }, end(){ b.remove(); PROF.classList.remove('pover') }};
+  };
+  const put = (G, x, ms) => {
+    const t = ms ? `transform ${ms}ms ${ICB}` : 'none', {a, b, by = 1, plus} = G.m;
+    a.style.transition = t; a.style.transform = `translate3d(${x}px,0,0)`;
+    if (b){ b.style.transition = t; b.style.transform = `translate3d(${(x + G.dir * G.w) * by}px,0,0)`; G.m.at?.(Math.min(1, Math.abs(x) / G.w), ms) }
+    if (plus){ plus[0].style.transition = t; plus[0].style.transform = (plus[1] === 'a' ? a : b).style.transform }      // Suchfeld hängt an seiner Liste
+  };
+  const fin = () => {                                        // angekommen: erst die neue Seite übernehmen, dann die Hilfen weg – alles im selben Bild
+    const G = g; if (!G?.go) return; clearTimeout(G.t); g = null; const {a, b} = G.m;
+    if (G.yes) G.m.ok();
+    for (const e of [a, b]) if (e) e.style.transition = e.style.transform = e.style.willChange = '';
+    G.m.end?.(G.yes);
+  };
+  /* Selbst seitlich scrollbar (Genre-Zeile …) oder eigene Wischgeste → da nicht */
+  const own = el => { for (let e = el; e && e !== V; e = e.parentElement) if (e.matches('.favs,.edit,input:focus,.rtop') || (e.scrollWidth > e.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(e).overflowX) && !/hidden|clip/.test(getComputedStyle(e).overflowX) && e !== PROF && !e.matches('.results,.prof'))) return true };
+  V.addEventListener('pointerdown', e => {
+    if (e.button > 0 || !e.isPrimary) return; fin();         // läuft noch eine Bewegung → sofort fertig
+    g = cur === 'entdecken' || detIt || MENU || own(e.target) ? null : {id:e.pointerId, x0:e.clientX, y0:e.clientY, el:e.target, h:[]};
+  });
+  V.addEventListener('pointermove', e => {
+    if (!g || g.go || g.id !== e.pointerId) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (!g.m){
+      if (MENU) return g = null;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.2) return g = null;
+      g.dir = dx < 0 ? 1 : -1; g.w = V.clientWidth; const m = aim(g.dir, g.el); if (!m) return g = null;
+      fyAside?.(); document.activeElement?.matches?.('input') && document.activeElement.blur(); getSelection()?.removeAllRanges();
+      g.m = m; g.x1 = e.clientX; for (const x of [m.a, m.b]) if (x) x.style.willChange = 'transform'; try{ V.setPointerCapture(g.id) }catch{}
+    }
+    let x = e.clientX - g.x1; x = g.dir > 0 ? Math.min(0, Math.max(-g.w, x)) : Math.max(0, Math.min(g.w, x)); if (!g.m.b) x *= .28;      // nichts mehr da → Gummiband
+    g.x = x; g.h.push([e.timeStamp, e.clientX]); while (g.h.length > 2 && e.timeStamp - g.h[0][0] > 90) g.h.shift();
+    put(g, x);
+  });
+  const up = e => {
+    if (!g || g.go || g.id !== e.pointerId) return; if (!g.m) return g = null;
+    noClick = true; setTimeout(() => noClick = false, 80);
+    const [t0, x0] = g.h[0], v = e.type === 'pointerup' && e.timeStamp - g.h.at(-1)[0] < 90 ? (e.clientX - x0) / Math.max(8, e.timeStamp - t0) * -g.dir : 0, far = Math.abs(g.x || 0);      // v > 0 = in Richtung der neuen Seite
+    g.yes = !!g.m.b && e.type === 'pointerup' && (v > .25 ? far > 16 : v > -.25 && far > g.w * .5); g.go = true;
+    const way = g.yes ? g.w - far : far, ms = Math.round(Math.max(160, Math.min(320, Math.abs(v) > .25 ? way / Math.abs(v) * 1.5 : 300)));
+    if (g.yes){ buzz(6); g.m.aim?.(true) }
+    put(g, g.yes ? -g.dir * g.w : 0, ms); g.t = setTimeout(fin, ms + 20);
+  };
+  V.addEventListener('pointerup', up); V.addEventListener('pointercancel', up);
+  V.addEventListener('click', e => { if (noClick){ e.stopPropagation(); e.preventDefault() } }, true);
+  V.addEventListener('dragstart', e => e.preventDefault());
+  // iPhone: ganz am linken Rand käme sonst die Zurück-Geste von Safari dazwischen
+  if ('GestureEvent' in window) V.addEventListener('touchstart', e => { if (cur !== 'entdecken' && e.touches.length === 1 && e.touches[0].clientX - V.getBoundingClientRect().left < 16 && !e.target.closest('button,a,input')) e.preventDefault() }, {passive:false});
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden && AUTH) syncFromCloud(); if (document.hidden && AUTH){ clearTimeout(clT); cloudPushNow().catch(() => {}) } });
 
 /* ---------- Benutzernamen: eindeutig, Anmeldung auch ohne E-Mail (Datenbank-Teil: supabase/usernames.sql) ---------- */

@@ -1376,8 +1376,8 @@ html{background:var(--bg)}
 .dhimg.pre img.ld{transition:opacity .15s}
 .dhimg.pre img.ld:not(.ok){opacity:0;animation:none}
 .dhero.ready:not(.hq) .dhimg.pre{background:none!important}
-.det.closing .dbox{transform:translate(var(--cx,0px),40px)!important}
-.det.pop.closing .dbox{transform:translate(var(--cx,0px),24px) scale(.92)!important}
+.det.closing .dbox{transform:translate(var(--cx,0px),var(--cy,40px))!important}
+.det.pop.closing .dbox{transform:translate(var(--cx,0px),var(--cy,24px)) scale(.92)!important}
 
 /* ---- Trailer: Play-Button mitten auf dem Banner, das Video erscheint an derselben Stelle ---- */
 .dtr{position:absolute;left:50%;top:38%;z-index:2;display:grid;place-items:center;width:66px;height:66px;margin:-33px 0 0 -33px;border-radius:50%;color:#fff;background:rgba(20,17,18,.42);backdrop-filter:blur(14px) saturate(1.6);-webkit-backdrop-filter:blur(14px) saturate(1.6);border:1px solid rgba(255,255,255,.28);box-shadow:0 8px 30px #0007;transition:transform .2s ease,opacity .3s ease;animation:dtrin .4s cubic-bezier(.2,.8,.2,1) .3s backwards}
@@ -1839,3 +1839,10 @@ button.avatar{padding:0}
 .fsug img{width:28px;height:28px;border-radius:50%;object-fit:cover}
 /* Film-Fenster: oben kein Gummiband vom iPhone, dort zieht man den Film runter zum Schließen */
 .det .dbox{overscroll-behavior-y:none}
+
+/* ---- Rüberziehen zwischen den Seiten und Reitern (app.js: Rüberziehen) ---- */
+.view.vnext{display:flex}
+#v-suche,#v-suche .results,.scrollv.prof{touch-action:pan-y}
+.scrollv.prof{overflow-x:hidden}
+.pclone{position:absolute;inset:0;z-index:0}
+.pover{position:relative;z-index:1;background:var(--bg);box-shadow:-14px 0 40px #000a}
