@@ -1,7 +1,7 @@
 /* Start-Animation: Popcorn fällt durchs Bild, der Eimer wird von unten rechts hindurchgeschwungen und losgelassen, fliegt hoch, fällt und landet auf seinem Platz.
-   Darunter blendet „FilmSwipe“ weich ein. Zum Schluss fährt die Kamera in den Play-Knopf, das Dreieck wird zum Fenster in die App. Der Schwung ist eine feste Kurve, Flug und Landung sind gerechnet; das Popcorn fällt, wird mitgerissen und hüpft beim Aufprall.
-   Gezeichnet wird alles in EINE Leinwand, wenn möglich in einem eigenen Worker: So ruckelt nichts, während app.js noch lädt.
-   Safari/iPhone taktet Worker unregelmäßig: dort läuft sie direkt auf der Seite, und die App startet erst danach (window.fsCalm).
+   Darunter blendet „FilmSwipe“ weich ein. Zum Schluss fährt die Kamera in den Play-Knopf, das Dreieck wird zum Fenster in die App.
+   Der ganze Ablauf wird VORHER ausgerechnet (Schwung, Flug, Aufprall, jedes Popcorn) und als fertige Bewegung an die Grafikkarte gegeben: nur Verschieben, Drehen, Durchsichtigkeit.
+   Während sie läuft, rechnet und zeichnet die Seite nichts mehr. Deshalb darf app.js nebenbei starten, ohne dass etwas hakt (auch im Stromsparmodus des iPhones).
    Antippen überspringt sie. Lädt sich die App direkt nach dem Start selbst neu (z. B. nach dem Login), kommt sie nicht nochmal. */
 /* iPhone, App vom Startbildschirm: iOS meldet die Höhe manchmal ohne den Bereich hinter der Insel, dann bliebe unten ein Streifen frei.
    Liegt die App hinter der Insel (oberer Rand > 0), gilt deshalb die echte Bildschirmhöhe. */
@@ -28,14 +28,19 @@
   }catch{}
   if (!root.animate){ isGone(); return root.remove() }
 
-  /* Läuft im Worker oder (ältere Handys) direkt auf der Seite – darf deshalb nichts von außen benutzen */
-  function engine(cv, o, tell){
-    const {W, H, B, top, D, IN, CUT} = o, U = B / 200, left = (W - B) / 2;   // U = eine Einheit der Zeichnung (200 × 236)
-    const c = cv.getContext('2d');
+
+  /* iPhone, App vom Startbildschirm: Direkt beim Start fehlt in der gemeldeten Höhe oft noch der Bereich hinter der Insel → gleich die echte Bildschirmhöhe nehmen (Unterschied klein = kein geteilter Bildschirm) */
+  if (navigator.standalone && innerWidth < innerHeight && screen.height > root.clientHeight && screen.height - root.clientHeight < 130) root.style.height = screen.height + 'px';
+  const W = root.clientWidth, H = root.clientHeight, B = Math.min(128, W * .29, H * .17), BH = B * 1.18, top = H * .455 - BH / 2, D = Math.min(3, window.devicePixelRatio || 1);
+  const BG = getComputedStyle(root).backgroundColor, IN = .25, CUT = .4;                                      // Sekunde, in der der Schwung beginnt; Sekunde, mit der das erste Bild einsteigt (der Eimer ist da schon ganz im Bild)
+  const TX = (W - B) / 2 + 101 * B / 200, TY = top + 134 * B / 200, y0 = top + BH + H * .028;      // Mitte des Play-Dreiecks, Oberkante der Schrift
+
+  /* Rechnet alles aus und baut die Bühne. Gibt die Bewegungen zurück (angehalten) */
+  function build(){
+    const U = B / 200, left = (W - B) / 2, Z = U * D * 1.2;      // U = eine Einheit der Zeichnung (200 × 236)
     let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, r = (a, b) => a + rnd() * (b - a);
-    const sheet = (w, h, k, draw) => { const q = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(Math.ceil(w * k), Math.ceil(h * k)) : Object.assign(document.createElement('canvas'), {width:Math.ceil(w * k), height:Math.ceil(h * k)}); const x = q.getContext('2d'); x.scale(k, k); x.lineCap = 'round'; draw(x); return q.transferToImageBitmap ? q.transferToImageBitmap() : q };      // fertiges Bild statt Leinwand: lässt sich viel schneller zeichnen
+    const sheet = (w, h, k, draw) => { const q = Object.assign(document.createElement('canvas'), {width:Math.ceil(w * k), height:Math.ceil(h * k)}), x = q.getContext('2d'); x.scale(k, k); x.lineCap = 'round'; draw(x); return q };
     const grad = (g, ...s) => { s.forEach(([p, f]) => g.addColorStop(p, f)); return g };
-    const Z = U * D * 1.2;                                       // Bilder etwas größer anlegen: Am Anfang ist die Kamera näher dran
 
     /* --- Zeichnungen --- */
     // Jedes Popcorn wird ausgewürfelt: Blasen in verschiedenen Größen mit Licht, Schatten in den Falten, Butterflecken und braunen Schalenresten
@@ -61,17 +66,20 @@
       for (let i = 0; i < 2; i++){ const a = r(-12, 12), b = r(-12, 12); x.beginPath(); x.moveTo(a, b); x.quadraticCurveTo(a + r(-4, 4), b + r(1, 5), a + r(-8, 8), b + r(-3, 5)); x.stroke() }
       for (let i = 0; i < hull; i++){ x.save(); x.translate(r(-16, 16), r(-14, 16)); x.rotate(r(0, 6.283)); const w = r(4.5, 8); x.fillStyle = grad(x.createLinearGradient(-w, 0, w, 0), [0, '#7a3d0c'], [.5, '#c4761f'], [1, '#8d4a12']); x.beginPath(); x.moveTo(-w, 0); x.quadraticCurveTo(0, -w * .75, w, 0); x.quadraticCurveTo(0, -w * .2, -w, 0); x.fill(); x.restore() }
     });
-    const CORN = [corn(6, 15, 11, 1), corn(8, 17, 9.5, 2), corn(5, 13, 13, 0), corn(9, 18, 8, 1), corn(7, 19, 9, 1), corn(4, 14, 12, 1), corn(10, 16, 7.5, 0), corn(6, 20, 8.5, 2), corn(5, 17, 11, 1), corn(7, 13, 10, 0), corn(3, 15, 11, 1), corn(8, 14, 12, 1)];
-    const KERN = [0, 1].map(k => sheet(60, 60, Z * .6, x => {                                          // ungepopptes Korn
-      x.translate(30, 30); x.fillStyle = grad(x.createRadialGradient(-7, -9, 1, 0, 2, 30), [0, '#ffe59a'], [.35, k ? '#f0a52a' : '#f7b93c'], [1, '#8f4d0e']);
-      x.beginPath(); x.moveTo(0, 27); x.bezierCurveTo(-13, 19, -25, -2, -17, -17); x.bezierCurveTo(-9, -28, 9, -28, 17, -17); x.bezierCurveTo(25, -2, 13, 19, 0, 27); x.fill();
-      x.fillStyle = 'rgba(255,250,225,.8)'; x.beginPath(); x.ellipse(0, 17, 5, 7, 0, 0, 7); x.fill(); x.fillStyle = 'rgba(255,255,255,.7)'; x.beginPath(); x.ellipse(-8, -13, 5, 2.6, -.6, 0, 7); x.fill();
-    }));
-    const dim = f => CORN.map(q => sheet(60, 60, Z * .55, x => { x.drawImage(q, 0, 0, 60, 60); x.globalCompositeOperation = 'source-atop'; x.fillStyle = `rgba(34,18,10,${f})`; x.fillRect(0, 0, 60, 60) })), DIM = dim(.62), MID = dim(.3), BACK = CORN.map(q => sheet(60, 60, Z, x => { x.drawImage(q, 0, 0, 60, 60); x.globalCompositeOperation = 'source-atop'; x.fillStyle = 'rgba(70,32,8,.26)'; x.fillRect(0, 0, 60, 60) }));   // weiter hinten: dunkler
+    const CORN = [corn(6, 15, 11, 1), corn(8, 17, 9.5, 2), corn(5, 13, 13, 0), corn(9, 18, 8, 1), corn(4, 14, 12, 1), corn(10, 16, 7.5, 0), corn(6, 20, 8.5, 2), corn(8, 14, 12, 1)];
+    const dark = (k, f) => CORN.map(q => sheet(60, 60, k, x => { x.imageSmoothingQuality = 'high'; x.drawImage(q, 0, 0, 60, 60); x.globalCompositeOperation = 'source-atop'; x.fillStyle = f; x.fillRect(0, 0, 60, 60) }));
+    const DIM = dark(Z * .5, 'rgba(34,18,10,.62)'), MID = dark(Z * .7, 'rgba(34,18,10,.3)');      // weiter hinten: dunkler
+    /* Popcorn im Eimer: Licht immer von oben links, unten rechts dunkler, dazu ein weicher Schatten auf das, was dahinter liegt. Alles fest im Bild (80 statt 60 breit, damit der Schatten Platz hat), kostet beim Abspielen also nichts.
+       deep = wie weit hinten (0 vorn, 1 ganz hinten): dunkler und wärmer */
+    const lit = (q, k, deep) => { const body = sheet(60, 60, k, x => { x.imageSmoothingQuality = 'high'; x.drawImage(q, 0, 0, 60, 60); x.globalCompositeOperation = 'source-atop';
+        x.fillStyle = grad(x.createRadialGradient(20, 15, 8, 26, 24, 42), [0, 'rgba(255,250,235,.16)'], [.45, 'rgba(120,62,14,0)'], [1, 'rgba(84,38,8,.62)']); x.fillRect(0, 0, 60, 60);
+        if (deep){ x.fillStyle = `rgba(96,42,8,${deep * .6})`; x.fillRect(0, 0, 60, 60) } });
+      return sheet(80, 80, k, x => { x.shadowColor = 'rgba(38,14,4,.8)'; x.shadowBlur = 7 * k; x.shadowOffsetX = 1.5 * k; x.shadowOffsetY = 3.5 * k; x.drawImage(body, 10, 10, 60, 60) }) };
+    const FRONT = CORN.map(q => lit(q, Z, 0)), BACK = CORN.map(q => lit(q, Z, .42));
     const SOFT = CORN.slice(0, 5).map(q => sheet(60, 60, .3, x => { x.imageSmoothingQuality = 'high'; x.drawImage(q, 0, 0, 60, 60) }));          // ganz vorn: unscharf
     const pick = a => a[rnd() * a.length | 0];
-    const SHADE = sheet(190, 28, Z, x => { x.scale(1, 28 / 190); x.fillStyle = grad(x.createRadialGradient(95, 95, 0, 95, 95, 95), [0, 'rgba(0,0,0,.62)'], [.55, 'rgba(0,0,0,.4)'], [1, 'rgba(0,0,0,0)']); x.fillRect(0, 0, 190, 190) });
-    const back = sheet(200, 236, Z, x => { x.fillStyle = '#8f1f19'; x.fill(new Path2D('M8 44Q20 20 32 30Q44 14 56 26Q67 12 78 25Q89 11 100 25Q111 11 122 25Q133 12 144 26Q156 14 168 30Q180 20 192 44L180 70H20Z')) });
+    const SHADE = sheet(190, 28, U, x => { x.scale(1, 28 / 190); x.fillStyle = grad(x.createRadialGradient(95, 95, 0, 95, 95, 95), [0, 'rgba(0,0,0,.62)'], [.55, 'rgba(0,0,0,.4)'], [1, 'rgba(0,0,0,0)']); x.fillRect(0, 0, 190, 190) });
+    const back = sheet(200, 236, Z * 1.5, x => { x.fillStyle = '#8f1f19'; x.fill(new Path2D('M8 44Q20 20 32 30Q44 14 56 26Q67 12 78 25Q89 11 100 25Q111 11 122 25Q133 12 144 26Q156 14 168 30Q180 20 192 44L180 70H20Z')) });
     const frontArt = x => {
       x.save(); x.clip(new Path2D('M8 44Q20 28 32 42Q44 26 56 40Q67 25 78 40Q89 25 100 40Q111 25 122 40Q133 25 144 40Q156 26 168 42Q180 28 192 44L167 218Q165 232 151 232H49Q35 232 33 218Z'));
       for (let i = 0; i < 7; i++){ const a = 8 + i * 184 / 7, b = a + 184 / 7 + .4, k = 34 + i * 132 / 7, d = k + 132 / 7 + .4; x.fillStyle = i % 2 ? '#fff4e2' : '#ff4b3e'; x.fill(new Path2D(`M${a} 20L${b} 20L${d} 236L${k} 236Z`)) }
@@ -80,11 +88,15 @@
       x.fillStyle = '#1a1516'; x.beginPath(); x.arc(100, 134, 37, 0, 7); x.fill();
       x.strokeStyle = '#ffc247'; x.lineWidth = 2.5; x.beginPath(); x.arc(100, 134, 31.5, 0, 7); x.stroke();
       x.fillStyle = '#ffc247'; x.fill(new Path2D('M91 119.5Q91 115 95 117L119 131Q123 134 119 137L95 151Q91 153 91 148.5Z'));
-    }, front = sheet(200, 236, Z, frontArt), PLAY = new Path2D('M91 119.5Q91 115 95 117L119 131Q123 134 119 137L95 151Q91 153 91 148.5Z');
+    }, front = sheet(200, 236, U * D * 3, x => { frontArt(x); x.globalCompositeOperation = 'destination-out'; x.beginPath(); x.arc(100, 134, 34, 0, 7); x.fill() });      // groß angelegt: bleibt beim Hineinfahren scharf
+    /* Der Play-Knopf liegt als eigenes, sehr großes Bild im Loch des Eimers: Scheibe und Ring mit ausgeschnittenem Dreieck, darüber das goldene Dreieck, das beim Hineinfahren verschwindet */
+    const PLAY = new Path2D('M91 119.5Q91 115 95 117L119 131Q123 134 119 137L95 151Q91 153 91 148.5Z'), knob = draw => sheet(76, 76, 1024 / 76, x => { x.translate(-62, -96); draw(x) });
+    const disc = knob(x => { x.fillStyle = '#1a1516'; x.beginPath(); x.arc(100, 134, 37, 0, 7); x.fill(); x.strokeStyle = '#ffc247'; x.lineWidth = 2.5; x.beginPath(); x.arc(100, 134, 31.5, 0, 7); x.stroke(); x.globalCompositeOperation = 'destination-out'; x.fill(PLAY) });
+    const gold = knob(x => { x.fillStyle = x.strokeStyle = '#ffc247'; x.lineWidth = .5; x.fill(PLAY); x.stroke(PLAY) });      // hauchdünn größer als das Loch, damit kein Rand durchscheint
+
 
     /* --- Bewegung --- Welt in Einheiten der Zeichnung, Ursprung = linke obere Ecke des Eimers in seiner Endposition, Zeit in Sekunden */
-    const DT = 1 / 240, MX = 100, MY = 130;                                 // Zeitschritt, Drehpunkt des Eimers
-    const wide = W / U, high = H / U, X0 = -left / U, Y0 = -top / U;        // sichtbarer Ausschnitt
+    const DT = 1 / 240, MX = 100, MY = 130, wide = W / U, high = H / U, X0 = -left / U, Y0 = -top / U;      // Zeitschritt, Drehpunkt des Eimers, sichtbarer Ausschnitt
     const ease = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u) };
     /* Erst die Hand, dann nur noch Physik. Losgelassen wird links unten im Schwung nach oben (FREE: x, y als Anteil der Bildbreite, Neigung, Drehung pro Sekunde).
        Ab da: Flug mit Schwerkraft, Aufprall auf die Bodenkanten mit wenig Rückprall und Reibung, auskippeln, liegen. Alles gerechnet, nichts gezeichnet. */
@@ -125,7 +137,7 @@
     /* Tempo der Hand in Bildbreiten pro Sekunde: zieht durch und lässt mit genau dem Tempo los, mit dem der Flug beginnt */
     const SUM = [0], M = 400, PACE = [[0, 1.5], [.55, 2.95], [1, V]];
     for (let i = 0; i < M; i++){ const u = (i + .5) / M; let k = 0; while (u > PACE[k + 1][0]) k++; const [a, p] = PACE[k], [b, q] = PACE[k + 1]; SUM.push(SUM[i] + p + (q - p) * ease((u - a) / (b - a))) }
-    const LEN = KN[KN.length - 1] / (SUM[M] / M), GO = IN + LEN, STOP = GO + air.hit * FT, WORD = STOP - .5, TOT = STOP + .1;      // GO = losgelassen, STOP = Aufprall. Die Schrift kommt schon im Flug und steht mit der Landung, dann geht es sofort hinein
+    const LEN = KN[KN.length - 1] / (SUM[M] / M), GO = IN + LEN, STOP = GO + air.hit * FT, WORD = STOP - .5;      // GO = losgelassen, STOP = Aufprall. Die Schrift kommt schon im Flug und steht mit der Landung
     const QUIET = (() => { const w = air.way, z = w[w.length - 1]; let i = w.length - 1; while (i > air.hit && Math.abs(w[i][0] - z[0]) + Math.abs(w[i][1] - z[1]) < .8 && Math.abs(w[i][2] - z[2]) < .006) i--; return GO + i * FT })();      // ab hier steht der Eimer still
     const run = t => { const u = Math.max(0, Math.min(1, (t - IN) / LEN)) * M, i = Math.min(M - 1, u | 0); return (SUM[i] + (SUM[i + 1] - SUM[i]) * (u - i)) / SUM[M] * KN[KN.length - 1] };
     const pose = t => {
@@ -139,28 +151,25 @@
     /* Popcorn im Eimer: Ruhelage im fertigen Haufen [x, y, Größe, Reihe (0 hinten, 1 vorn)], einmal ausgerechnet, unten zuerst.
        Jedes fällt so, dass es genau in die Öffnung trifft. Ab da hängt es an einer gedämpften Feder an seinem Platz und schwappt mit dem Eimer mit. */
     const HEAP = [[169,82,36,0],[74,82,36,0],[143,82,37,1],[91,82,37,1],[169,82,36,1],[64,82,37,1],[141,80,41,0],[33,79,44,0],[110,78,46,0],[34,78,47,1],[117,69,43,1],[57,61,39,0],[87,60,36,0],[77,59,35,1],[159,56,41,0],[53,56,34,1],[130,55,37,0],[140,53,35,1],[169,52,47,1],[27,48,39,1],[30,47,46,0],[100,44,40,1],[106,40,40,0],[72,40,34,0],[67,35,37,1],[176,33,40,0],[125,31,40,1],[151,30,34,1],[133,29,33,0],[184,28,33,1],[50,24,40,0],[38,20,45,1],[90,19,37,1],[88,18,40,0],[114,15,34,0],[154,14,39,0],[65,8,38,1],[184,4,42,0],[144,4,39,1],[115,3,43,1],[65,-3,47,0],[132,-4,38,0],[100,-8,40,0],[87,-9,40,1],[28,-10,41,1],[57,-19,42,1],[133,-23,45,1],[43,-26,43,0],[119,-26,34,0],[82,-27,34,0],[83,-39,44,1]];
+    HEAP.forEach((h, i) => { h[2] *= h[3] ? [1.16, .86, 1.3, .98, .78, 1.08][i % 6] : [.88, .72, .98, .8][i % 4] });                     // vorn größer und sehr verschieden, hinten kleiner
+    HEAP.splice(-9, 0, [44, 38, 33, 2], [158, 41, 37, 2], [78, 34, 27, 2], [127, 37, 30, 2], [182, 37, 25, 2], [160, 14, 41, 1], [139, -8, 36, 1], [112, -25, 32, 1]);      // die mit 2 liegen über dem vorderen Rand, die letzten drei füllen rechts auf
+    HEAP.forEach(h => { h[2] = Math.min(50, h[2]); const w = h[1] + h[2] * .3 > 34 ? 11 + Math.max(0, h[1] - 30) * .14 : 5 - Math.min(0, h[1]) * .55, e = w + h[2] * .47; h[0] = Math.max(e, Math.min(200 - e, h[0])) });      // nichts guckt seitlich durch die Pappe, nach oben wird der Haufen schmaler
     const T0 = IN + LEN * .32, T1 = GO, T2 = STOP - .08;
     const heap = HEAP.map(([sx, sy, size, z], i) => {
       const n = i / HEAP.length, t = n < .72 ? T0 + n / .72 * (T1 - T0) + r(-.02, .02) : T1 + (n - .72) / .28 * (T2 - T1), b = pose(t);
       const lx = sx * .9 + 10 - MX, ly = Math.min(16, sy - 14) - MY;
-      return {sx, sy, z, size, t, v:r(1000, 1300), wx:b.x + lx * b.c - ly * b.s, wy:b.y + lx * b.s + ly * b.c, x:lx + MX, y:ly + MY, vx:0, vy:0, a:r(0, 6.28), w:r(-4, 4), img:pick(z ? CORN : BACK), in:false};
+      return {sx, sy, z, size, t, v:r(1000, 1300), wx:b.x + lx * b.c - ly * b.s, wy:b.y + lx * b.s + ly * b.c, x:lx + MX, y:ly + MY, vx:0, vy:0, a:r(0, 6.28), w:r(-4, 4), img:pick(z ? FRONT : BACK), pad:4 / 3, in:false};
     });
-    /* der Rest fällt vorbei: weit hinten klein und dunkel, davor mittel, auf Höhe des Eimers hell, ganz vorn wenige, groß und unscharf */
-    const loose = [], far = [], mid = [], near = [], END = STOP - .1;
-    const layer = (n, to, v0, v1, s0, s1, imgs) => { for (let i = 0; i < n; i++){ const v = r(v0, v1); to.push({x:X0 + rnd() * wide, y:Y0 + high - v * (i + rnd()) / n * (END + high / v), v, vx:0, vy:v, a:r(0, 6.28), w:r(-4, 4), size:r(s0, s1), img:rnd() < .06 && to === loose ? pick(KERN) : pick(imgs), z:i % 2}) } };
-    // hängt dicht im Weg des Eimers: da zieht er mitten durch
-    for (let i = 0; i < 64; i++){ const t = IN + LEN * (.2 + .75 * i / 64), b = pose(t), v = r(840, 1080); loose.push({x:b.x + r(-150, 110), y:b.y + r(-190, 120) - v * t, v, vx:0, vy:v, a:r(0, 6.28), w:r(-4, 4), size:r(28, 48), img:pick(CORN), z:i % 3 ? 0 : 1}) }
+
+    /* dicht im Weg des Eimers: da zieht er mitten durch. Dazu welches, das irgendwo vorbeifällt */
+    const loose = [], add = (x, y, v, o) => loose.push({x, y, v, vx:0, vy:v, a:r(0, 6.28), w:r(-4, 4), size:r(28, 48), img:pick(CORN), z:0, from:CUT, K:[], ...o});
+    for (let i = 0; i < 26; i++){ const t = IN + LEN * (.2 + .75 * i / 26), b = pose(t), v = r(840, 1080); add(b.x + r(-150, 110), b.y + r(-190, 120) - v * t, v, {z:i % 3 ? 0 : 1}) }
+    for (let i = 0; i < 30; i++){ const v = r(840, 1080); add(X0 + rnd() * wide, Y0 + high - v * (i + rnd()) / 30 * (STOP - .1 + high / v), v, {z:i % 2}) }
     // das schafft es nicht in den Eimer: fliegt am Ende des Zugs mit Schwung über den Rand weiter oder kullert beim Aufsetzen runter [Sekunde, Platz am Rand, Schubs]
     const spill = [];
-    for (let i = 0; i < 9; i++) spill.push([IN + LEN * (.76 + .035 * i), r(30, 150), r(-10, 20), r(-160, 60), r(-420, -120)]);
+    for (let i = 0; i < 7; i++) spill.push([IN + LEN * (.76 + .045 * i), r(30, 150), r(-10, 20), r(-160, 60), r(-420, -120)]);
     spill.push([STOP + .005, 186, 14, 330, -900], [STOP + .01, 14, 12, -300, -820], [STOP + .015, 160, -6, 190, -1150], [STOP + .02, 40, -8, -210, -1050], [STOP + .025, 178, 6, 430, -640]);
-    /* etwas langsamer und weniger dicht: Bei zu großen Sprüngen von Bild zu Bild sieht es nach wenig FPS aus, auch wenn nichts hängt */
-    layer(150, far, 480, 600, 15, 28, DIM); layer(115, mid, 660, 820, 24, 42, MID); layer(90, loose, 840, 1080, 28, 48, CORN); layer(8, near, 1400, 1750, 95, 140, SOFT);
 
-    near.forEach(p => p.x = X0 + (rnd() < .4 ? r(-.06, .04) : r(.86, 1.06)) * wide);          // am Rand, damit sie den Eimer nicht verdecken
-    /* Kommt das Handy nicht mit, fällt weniger nach: nur Stücke streichen, die noch über dem Bild sind, dann merkt man es nicht */
-    let slow = 0, thin = 0;
-    const relax = dt => { if (dt > .021) slow++; if (slow < 5 || thin > 1) return; slow = 0; thin++; for (const l of [far, mid, loose]) for (let i = l.length; i--;) if (i % 2 && l[i].y < Y0 - 40) l.splice(i, 1) };
     let down = false;
     const step = t => {
       const hit = !down && t >= STOP; down ||= hit;
@@ -179,163 +188,119 @@
         p.x += p.vx * DT; p.y += p.vy * DT; p.w *= 1 - 9 * DT; p.a += p.w * DT;
       }
       while (spill.length && t >= spill[0][0]){                             // löst sich vom Eimer, nimmt dessen Tempo mit
-        const [, lx, ly, kx, ky] = spill.shift(), x = lx - MX, y = ly - MY; loose.push({x:b.x + x * b.c - y * b.s, y:b.y + x * b.s + y * b.c, v:1250, vx:v.x * .75 + kx, vy:v.y * .75 + ky, a:r(0, 6.28), w:r(-9, 9), size:r(32, 44), img:pick(CORN), z:1, free:true});
+        const [, lx, ly, kx, ky] = spill.shift(), x = lx - MX, y = ly - MY; add(b.x + x * b.c - y * b.s, b.y + x * b.s + y * b.c, 1250, {vx:v.x * .75 + kx, vy:v.y * .75 + ky, w:r(-9, 9), size:r(32, 44), z:1, free:true, from:t});
       }
-      if (t < STOP + .25) for (const p of loose){                                             // der Eimer schiebt es beim Durchziehen zur Seite und reißt es ein Stück mit
+      for (const p of loose){                                             // der Eimer schiebt es beim Durchziehen zur Seite und reißt es ein Stück mit
         const dx = p.x - b.x, dy = p.y - b.y, d = Math.hypot(dx, dy);
         if (d < 190 && d && !p.free){ const n = (1 - d / 190) * fast, f = n * 8000 * DT, g = n * 9 * DT; p.vx += dx / d * f + (v.x * .7 - p.vx) * g; p.vy += dy / d * f + (v.y * .7 - p.vy) * g }
         const air = p.free ? G / p.v : 3; p.vx -= p.vx * (p.free ? 1.5 : 3) * DT; p.vy += (p.v - p.vy) * air * DT; p.x += p.vx * DT; p.y += p.vy * DT; p.a += p.w * DT;      // Schwerkraft gegen Luft
       }
-      if (t < STOP + .25) for (const l of [far, mid, near]) for (const p of l){ p.y += p.v * DT; p.a += p.w * DT }
     };
+    /* Einmal komplett durchrechnen und dabei mitschreiben: Eimer 80-mal, Popcorn 48-mal pro Sekunde, dazwischen gleitet die Grafikkarte */
+    const N0 = Math.round(CUT / DT), N1 = Math.ceil((STOP + .5) / DT / 15) * 15 + N0 % 15, SEC = (N1 - N0) * DT, f2 = v => v.toFixed(2), rest = t => Math.max(0, Math.min(1, (STOP + .3 - t) / .4));
+    const KB = [], KS = []; heap.forEach(p => p.K = []);
+    const KM = []; let mx = 0, my = 0;                                      // der hintere Berg wächst beim Füllen hoch und schwappt so mit wie das Popcorn davor
+    for (let n = 1; n <= N1; n++){
+      const t = n * DT; step(t); if (n < N0) continue;
+      const off = (n - N0) / (N1 - N0), b = pose(t);
+      if ((n - N0) % 3 === 0){
+        KB.push({offset:off, transform:`translate(${f2((b.x - MX) * U)}px,${f2((b.y - MY) * U)}px) rotate(${b.a.toFixed(4)}rad)`});
+        const sh = Math.max(0, 1 - Math.hypot(b.x - MX, b.y - MY) / 90); KS.push({offset:off, opacity:sh * sh, transform:`translateX(${f2((b.x - MX) * .6 * U)}px)`});
+      }
+      if ((n - N0) % 5) continue;
+      for (const p of heap){
+        let x = p.x - MX, y = p.y - MY, a = p.a;
+        if (!p.in){ const dx = p.wx - b.x, dy = p.wy + p.v * (t - p.t) - b.y; x = dx * b.c + dy * b.s; y = -dx * b.s + dy * b.c; a -= b.a }      // noch in der Luft: Platz vom Eimer aus gesehen
+        p.K.push({offset:off, transform:`translate(${f2((x + MX) * U)}px,${f2((y + MY) * U)}px)`, rot:a});
+      }
+      { const l = heap.filter(p => p.in && p.sy < 25), m = k => l.length ? l.reduce((v, p) => v + Math.max(-22, Math.min(22, p[k] - p['s' + k])), 0) / l.length : 0, f = ease((t - T0 - .05) / (T2 - T0 - .05)); mx += (m('x') - mx) * .5; my += (m('y') - my) * .5;
+        KM.push({offset:off, transform:`translate(${f2(mx * .6 * f * U)}px,${f2((my * .6 * f + 96 * (1 - f)) * U)}px) scaleX(${(.78 + .22 * f).toFixed(3)})`}) }
+      for (const p of loose){
+        p.seen ||= p.y > Y0 - 60 && p.y < Y0 + high + 60 && p.x > X0 - 60 && p.x < X0 + wide + 60;
+        p.K.push({offset:off, opacity:rest(t), transform:`translate(${f2(p.x * U)}px,${f2(p.y * U)}px) rotate(${p.a.toFixed(3)}rad)`});
+      }
+    }
 
-    /* --- Bild --- Die Kamera ist am Anfang etwas näher dran und fährt weich zurück */
-    let TITLE = null;
-    const REACH = Math.hypot(cv.width, cv.height) * .62;                        // so groß, und die dunkle Scheibe um das Dreieck füllt das ganze Bild
-    const GLOW = sheet(128, 128, 1, x => { x.fillStyle = grad(x.createRadialGradient(64, 64, 0, 64, 64, 64), [0, '#5a1f22'], [1, o.bg]); x.fillRect(0, 0, 128, 128) });
-    const cam = t => 1 + .14 * (1 - ease(t / (STOP + .3)));
-    [...CORN, ...MID, ...BACK].forEach(q => { q.lo = sheet(60, 60, Z * .5, x => { x.imageSmoothingQuality = 'high'; x.drawImage(q, 0, 0, 60, 60) }) });   // kleine Fassung für kleine Stücke
-    const draw = (t, d = 0, u = -1) => {                                          // d = Zeit seit dem letzten Rechenschritt: Alles wird genau für diesen Moment gezeichnet, sonst zittert es
-      c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height);
-      const b = pose(t), z = cam(t); let q = z * U * D, ox = (W / 2 + (left - W / 2) * z) * D, oy = (H * .47 + (top - H * .47) * z) * D;       // Welt → Pixel
-      if (u >= 0){                                                        // Flug in den Play-Knopf: Kamera fährt auf das Dreieck zu, der Hintergrund kommt jetzt auch von hier
-        const [k, px, py] = o.dive[Math.round(u * (o.dive.length - 1))]; q *= k; ox = (px - 101 * U * k) * D; oy = (py - 134 * U * k) * D;
-        c.fillStyle = o.bg; c.fillRect(0, 0, cv.width, cv.height);
-        if (37 * q < REACH){ c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(GLOW, (W / 2 - .9 * W) * D, (.45 - .55) * H * D, 1.8 * W * D, 1.1 * H * D) }
+    /* --- Bühne --- dive (Fahrt in den Play-Knopf) > cam (Kamera fährt zurück) > Popcorn und Eimer */
+    const div = (css, ...kids) => { const e = document.createElement('div'); e.style.cssText = 'position:absolute;' + css; e.append(...kids); return e };
+    const put = (cv, x, y, w, h) => { cv.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px`; return cv };
+    const all = [], ms = SEC * 1000, go = (e, K, o) => { const a = e.animate(K, {duration:ms, fill:'both', easing:'linear', ...o}); a.pause(); all.push(a); return e };
+    const urls = new Map(), imgs = [], url = q => { if (!urls.has(q)){ const u = q.toDataURL(), i = new Image(); i.src = u; imgs.push(i.decode().catch(() => {})); urls.set(q, u) } return urls.get(q) };      // ein Bild für alle gleichen Stücke
+    heap.forEach(p => { const e = p.K[p.K.length - 1].rot; p.K.forEach(k => { k.transform += ` rotate(${(k.rot - e).toFixed(3)}rad)`; delete k.rot }) });      // jedes dreht sich so, dass es am Ende gerade liegt: Dann kommt das Licht bei allen von derselben Seite
+    const piece = p => { const s = p.size * U * (p.pad || 1), e = new Image(); e.alt = ''; e.src = url(p.img); e.style.cssText = `position:absolute;left:${-s / 2}px;top:${-s / 2}px;width:${s}px;height:${s}px;will-change:transform`;
+      if (p.from > CUT){ const o = p.K[0].offset; p.K.unshift({...p.K[0], offset:0, opacity:0}, {...p.K[0], offset:Math.max(0, o - .0001), opacity:0}) }
+      return go(e, p.K) };
+    /* weit hinten und in der Mitte: je ein langer Streifen, der als Ganzes durchs Bild fällt */
+    const strip = (n, v, s0, s1, pics, k) => { const way = v * U * SEC, h = H + way, q = sheet(W, h, k, x => { for (let i = 0; i < n; i++){ const s = r(s0, s1) * U; x.save(); x.translate(rnd() * W, (i + rnd()) / n * h); x.rotate(r(0, 6.28)); x.drawImage(pick(pics), -s / 2, -s / 2, s, s); x.restore() } });
+      const o = t => (t - CUT) / SEC;
+      return go(div(`left:0;top:0;width:${W}px;height:${h}px;will-change:transform`, go(put(q, 0, 0, W, h), [{opacity:1}, {opacity:1, offset:o(STOP - .45)}, {opacity:0, offset:o(STOP + .15)}, {opacity:0}])), [{transform:`translateY(${-way}px)`}, {transform:'none'}]) };
+    const near = Array.from({length:5}, (_, i) => { const s = r(95, 140) * U, x = (rnd() < .4 ? r(-.06, .04) : r(.86, 1.06)) * W, T = 700 + 160 * rnd(), a = r(0, 6), e = put(new Image(), -s / 2, -s / 2, s, s); e.alt = ''; e.src = url(pick(SOFT));      // ganz vorn: groß, unscharf, am Rand
+      return go(e, [{transform:`translate(${x}px,${-s}px) rotate(${a}rad)`}, {transform:`translate(${x}px,${H + s}px) rotate(${a + 1.5}rad)`}], {duration:T, delay:-250 + i * (STOP - CUT) * 190}) });
+    const world = l => div(`left:${left}px;top:${top}px;width:0;height:0`, ...l.filter(p => p.seen).map(piece));
+    /* Der Berg ganz hinten im Eimer: viele kleine, dunklere Stücke in Reihen hintereinander, als EIN Bild */
+    const mound = sheet(220, 190, U * D * 1.6, x => {
+      const rows = 6, tint = [1.02, .76, .48].map(d => CORN.slice(0, 5).map(q => lit(q, Z * .6, d)));
+      for (let i = 0; i < rows; i++) for (let j = 0, n = 9 - (i % 2); j < n; j++){
+        const u = (j + .5 + r(-.25, .25)) / n * 2 - 1, half = 73 + i * 2, size = (21 + i * 2.4) * r(.82, 1.25) * 4 / 3, py = 84 - 64 * (1 - Math.abs(u) ** 2.4) + i * 12 + r(-5, 5), in0 = 23 + Math.max(0, py - 105) * .14 + size * .36, px = Math.max(in0, Math.min(220 - in0, 110 + u * half));      // Kuppel, jede Reihe etwas weiter vorn und tiefer
+        x.save(); x.translate(px, py); x.drawImage(pick(tint[i >> 1]), -size / 2, -size / 2, size, size); x.restore();
       }
-      const put = (x, y, a, size, img) => {
-        const X = ox + x * q, Y = oy + y * q, R = size * q;
-        if (Y < -R || Y > cv.height + R || X < -R || X > cv.width + R) return;
-        const C = Math.cos(a) * R / 60, S = Math.sin(a) * R / 60;
-        c.setTransform(C, S, -S, C, X, Y); c.drawImage(img.lo && R < 30 * Z ? img.lo : img, -30, -30, 60, 60);
-      };
-      const piece = p => put(p.x + p.vx * d, p.y + p.vy * d, p.a + p.w * d, p.size, p.img);
-      const inside = p => {
-        if (!p.in) return put(p.wx, p.wy + p.v * (t - p.t), p.a, p.size, p.img);
-        const x = p.x + p.vx * d - MX, y = p.y + p.vy * d - MY; put(b.x + x * b.c - y * b.s, b.y + x * b.s + y * b.c, p.a + b.a, p.size, p.img);
-      };
-      const part = img => { c.setTransform(b.c * q, b.s * q, -b.s * q, b.c * q, ox + b.x * q, oy + b.y * q); c.drawImage(img, -MX, -MY, 200, 236) };
-      const deep = u >= 0 && 37 * q >= REACH && Math.hypot(ox + 101 * q - cv.width / 2, oy + 134 * q - cv.height / 2) < 37 * q - Math.hypot(cv.width, cv.height) / 2;      // schon mitten in der Scheibe: nur noch sie zeichnen
-      const face = () => { if (deep){ c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#1a1516'; c.fillRect(0, 0, cv.width, cv.height); if (31.5 * q < REACH * 1.7){ c.setTransform(q, 0, 0, q, ox, oy); c.strokeStyle = '#ffc247'; c.lineWidth = 2.5; c.beginPath(); c.arc(100, 134, 31.5, 0, 7); c.stroke(); } c.setTransform(q, 0, 0, q, ox, oy); c.fillStyle = '#ffc247'; c.fill(PLAY); return }
-        if (u < 0) return part(front); c.setTransform(q, 0, 0, q, ox, oy); c.save(); frontArt(c); c.restore() };      // beim Hineinfliegen frisch gezeichnet, bleibt gestochen scharf
-      const haze = Math.max(0, Math.min(1, (STOP + .15 - t) / .6)); if (haze){ c.globalAlpha = haze; far.forEach(piece); mid.forEach(piece); c.globalAlpha = 1 }
-      const lift = Math.hypot(b.x - MX, b.y - MY), sh = Math.max(0, 1 - lift / 90);                                       // Schatten auf dem Boden: wird dichter, je näher er kommt
-      if (sh){ c.globalAlpha = sh * sh; c.setTransform(q, 0, 0, q, ox + (MX + (b.x - MX) * .6) * q, oy + 232 * q); c.drawImage(SHADE, -95, -14, 190, 28); c.globalAlpha = 1 }
-      /* Was nach der Landung noch fällt, ist bis STOP + .2 ausgeblendet: Danach lädt auf dem iPhone die App, da bliebe es sonst mitten in der Luft hängen */
-      const rest = Math.max(0, Math.min(1, (STOP + .2 - t) / .4)), fall = (l, z) => { if (!rest) return; c.globalAlpha = rest; l.forEach(p => (z === undefined || !p.z === !z) && piece(p)); c.globalAlpha = 1 };
-      if (!deep){ fall(loose, 0); part(back); heap.forEach(p => p.z || inside(p)); heap.forEach(p => p.z && inside(p)) } face(); fall(loose, 1); fall(near);
-      const open = ease((u - .1) / .28);                                  // das Dreieck wird zum Fenster: dahinter liegt die App
-      if (open > 0){ c.globalCompositeOperation = 'destination-out'; c.globalAlpha = open; c.setTransform(q, 0, 0, q, ox, oy); c.fill(PLAY); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1 }
-      /* Der Titel hängt im selben Bild wie der Eimer: gleiche Vergrößerung, gleicher Mittelpunkt, sie können nie auseinanderlaufen */
-      if (u >= 0 && TITLE){
-        const [k, px, py] = o.dive[Math.round(u * (o.dive.length - 1))], X = (px - o.TX * k) * D, Y = (py + (o.y0 - o.TY) * k) * D;
-        if (Y < cv.height){ c.setTransform(k * D, 0, 0, k * D, X, Y); c.drawImage(TITLE.img, 0, 0, TITLE.w, TITLE.h) }
-      }
-    };
-    const next = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : f => setTimeout(() => f(performance.now()), 16);
-    /* Erst alle Bilder einmal unsichtbar zeichnen (lädt sie in die Grafikkarte), dann die Uhr starten. Hängt ein Bild,
-       läuft die Uhr höchstens 40 ms weiter: Die Bewegung wird kurz langsamer, springt aber nie. */
-    let warm = 0, prev = 0, t = CUT, n = 0; while ((n + 1) * DT <= t) step(++n * DT);      // der Anfang ist abgeschnitten: still vorrechnen, los geht's mit dem Eimer mitten im Bild
-    const cues = [['glow', 0], ['word', WORD], ['still', Math.max(QUIET, STOP + .06)], ['end', TOT]].sort((a, b) => a[1] - b[1]);
-    const frame = now => {
-      if (warm < 3){
-        if (!warm){ c.globalAlpha = .01; [back, front, SHADE, ...KERN, ...DIM, ...CORN, ...MID, ...BACK, ...SOFT].forEach(q => { c.drawImage(q, 0, 0, 60, 60); if (q.lo) c.drawImage(q.lo, 0, 0, 60, 60) }); c.globalAlpha = 1 }
-        warm++; prev = now; draw(t, t - n * DT); return next(frame);
-      }
-      const dt = Math.min(40, Math.max(0, now - prev)) / 1000; prev = now; relax(dt); t = Math.min(Math.max(TOT, QUIET + .02), t + dt);
-      while ((n + 1) * DT <= t) step(++n * DT);
-      draw(t, t - n * DT);
-      while (cues.length && t >= cues[0][1]) tell(cues.shift()[0]);
-      if (t < TOT || cues.length) next(frame);
-    };
-    next(frame);
-    /* Ruft die Seite, sobald die App dahinter steht: hinein in den Play-Knopf und durch das Dreieck hindurch */
-    let k = 0, e = 0, free = 0, held = 0;
-    const dive = now => {
-      const dt = k ? Math.min(40, Math.max(0, now - prev)) / 1000 : 0; prev = now; k++;
-      if (k > 2 && !free && held++ < 30) k = 2;                               // stehen bleiben, bis die Seite ihren eigenen Titel weggenommen hat (sonst wäre er kurz doppelt)
-      t += dt; while ((n + 1) * DT <= t) step(++n * DT);
-      if (k > 2) e = Math.min(1, e + dt / o.diveT);                       // zwei stehende Bilder, damit die Seite ihren eigenen Hintergrund unbemerkt wegnehmen kann
-      draw(t, t - n * DT, e);
-      if (k === 1) tell('bare');
-      if (e < 1) next(dive); else tell('gone');
-    };
-    return ttl => { if (ttl){ TITLE = ttl; next(dive) } else free = 1 };      // erster Ruf: Titel als Bild, los; zweiter Ruf: Seite ist aufgeräumt
+    });
+    const hill = go(put(mound, -10 * U, -75 * U, 220 * U, 190 * U), KM); hill.style.transformOrigin = '50% 60%'; hill.style.willChange = 'transform';
+    const inside = heap.filter(p => p.sy < 62).sort((a, b) => a.z - b.z || a.sy - b.sy), row = f => inside.filter(f).map(piece);      // weiter unten = weiter vorn.                  // was tiefer liegt, verdeckt der Eimer ganz
+    const bucket = go(div(`left:${left}px;top:${top}px;width:${B}px;height:${BH}px;transform-origin:${MX * U}px ${MY * U}px;will-change:transform`, put(back, 0, 0, B, BH), hill, ...row(p => p.z < 2), put(front, 0, 0, B, BH), ...row(p => p.z === 2), put(disc, 62 * U, 96 * U, 76 * U, 76 * U), put(gold, 62 * U, 96 * U, 76 * U, 76 * U)), KB);
+    front.style.willChange = disc.style.willChange = gold.style.willChange = 'transform';                       // eigene Ebene, damit sie sicher über dem Popcorn liegt
+    const shade = go(put(SHADE, left + 5 * U, top + 218 * U, 190 * U, 28 * U), KS);
+    const C = Array.from({length:13}, (_, i) => ({offset:i / 12, transform:`scale(${(1 + .14 * (1 - ease((CUT + SEC * i / 12) / (STOP + .3)))).toFixed(4)})`}));
+    const cam = go(div(`inset:0;transform-origin:50% 47%;will-change:transform`, strip(80, 540, 15, 28, DIM, Math.min(D, 1.25)), strip(60, 740, 24, 42, MID, Math.min(D, 1.75)), shade, world(loose.filter(p => !p.z)), bucket, world(loose.filter(p => p.z)), ...near), C);
+    const BIG = 2.5, word = div(`left:0;right:auto;top:${y0}px;width:${W * BIG}px;font-size:${Math.min(36, W * .088) * BIG}px;transform-origin:0 0;transform:scale(${1 / BIG})`); word.className = 'sp-w';      // so viel größer angelegt und wieder verkleinert: bleibt beim Heranfahren scharf
+    [...'FilmSwipe'].forEach((ch, i) => { const s = document.createElement('span'); s.textContent = ch; if (i > 3) s.className = 'r'; word.append(s);
+      go(s, [{opacity:0, transform:`translateY(${12 * BIG}px)`}, {opacity:1, transform:'none'}], {duration:380, delay:(WORD - CUT) * 1000 + i * 15, easing:'cubic-bezier(.22,.7,.25,1)'}) });
+    const glow = document.createElement('div'); glow.className = 'sp-glow'; go(glow, [{opacity:0}, {opacity:1}], {duration:700, easing:'ease-out'});
+    /* Steht der Eimer, zieht die Kamera schon ganz langsam heran, falls die App noch lädt: Es steht nie still */
+    const idle = go(div(`inset:0;transform-origin:${TX}px ${TY}px;will-change:transform`, cam, word), [{transform:'none'}, {transform:'scale(1.12)'}], {duration:2600, delay:(STOP + .12 - CUT) * 1000, easing:'cubic-bezier(.35,0,.6,1)'});
+    const dive = div(`inset:0;transform-origin:${TX}px ${TY}px;will-change:transform;opacity:.01`, idle);
+    /* Hintergrund mit Loch hinter dem Play-Knopf. Sieht genauso aus wie der normale und löst ihn direkt vor dem Hineinfahren ab, denn durch das Dreieck soll man ja die App sehen */
+    const plate = put(sheet(W, H, 1, x => { x.fillStyle = BG; x.fillRect(0, 0, W, H); x.save(); x.translate(W / 2, H * .45); x.scale(W * .9, H * .55); x.fillStyle = grad(x.createRadialGradient(0, 0, 0, 0, 0, 1), [0, '#5a1f22'], [1, BG]); x.beginPath(); x.arc(0, 0, 1, 0, 7); x.fill(); x.restore(); x.globalCompositeOperation = 'destination-out'; x.beginPath(); x.arc(TX, TY, 34 * U, 0, 7); x.fill() }), 0, 0, W, H);
+    plate.style.opacity = .01; plate.style.willChange = 'transform,opacity'; dive.prepend(plate);
+    return {glow, dive, plate, gold, hide:[plate, back, front, word], U, all, imgs, end:(STOP + .3 - CUT) * 1000};
   }
 
-  const SAFARI = 'GestureEvent' in window;
-  /* iPhone, App vom Startbildschirm: Direkt beim Start fehlt in der gemeldeten Höhe oft noch der Bereich hinter der Insel. Die Leinwand wird aber
-     nur einmal angelegt, unten bliebe dann ein schwarzer Balken. Deshalb gleich die echte Bildschirmhöhe nehmen (Unterschied klein = kein geteilter Bildschirm). */
-  if (navigator.standalone && innerWidth < innerHeight && screen.height > root.clientHeight && screen.height - root.clientHeight < 130) root.style.height = screen.height + 'px';
-  const W = root.clientWidth, H = root.clientHeight, B = Math.min(128, W * .29, H * .17), BH = B * 1.18, top = H * .455 - BH / 2;
-  const o = {W, H, B, top, D:Math.min(SAFARI ? 1.75 : 2, window.devicePixelRatio || 1), IN:.25, CUT:.4, bg:getComputedStyle(root).backgroundColor, diveT:.9};      // Sekunde, in der der Schwung beginnt; Sekunde, mit der das erste Bild einsteigt (der Eimer ist da schon ganz im Bild); Dauer des Flugs in die App
-  /* Kamerafahrt in den Play-Knopf als Tabelle [Vergrößerung, x, y des Dreiecks], gleich für Leinwand und Schrift: zieht weich an und wird immer schneller, bis das Dreieck das ganze Bild ist */
-  const TX = (W - B) / 2 + 101 * B / 200, TY = top + 134 * B / 200, FULL = Math.hypot(W, H) / 2 / (9.5 * B / 200) * 1.15;
-  o.dive = Array.from({length:301}, (_, i) => { const u = i / 300, p = Math.min(1, u * 1.25), m = p * p * (3 - 2 * p); return [FULL ** (u * u * (1.6 - .6 * u)), TX + (W / 2 - TX) * m, TY + (H / 2 - TY) * m] });
-  o.TX = TX; o.TY = TY;
-  const glow = document.createElement('div'); glow.className = 'sp-glow';
-  const cv = document.createElement('canvas'); cv.className = 'sp-cv'; cv.width = Math.round(W * o.D); cv.height = Math.round(H * o.D); cv.style.opacity = .01;      // solange die Bilder in die Grafikkarte laden, stünde das Popcorn sonst still im Bild
-  [glow, cv].forEach(x => { x.style.width = W + 'px'; x.style.height = H + 'px' });      // feste Maße: Ändert das iPhone beim Start die Höhe, verzerrt sich nichts
-  const word = document.createElement('div'); word.className = 'sp-w'; const y0 = top + BH + H * .028, BIG = 2.5;      // BIG = so viel größer angelegt und wieder verkleinert: bleibt beim Heranfahren scharf
-  word.style.cssText = `top:${y0}px;right:auto;width:${W * BIG}px;font-size:${Math.min(36, W * .088) * BIG}px;transform-origin:0 0;transform:scale(${1 / BIG});will-change:transform`;
-  [...'FilmSwipe'].forEach((ch, i) => { const s = document.createElement('span'); s.textContent = ch; if (i > 3) s.className = 'r'; word.append(s) });
-  /* Bühne: Mit der Landung beginnt sie sofort heranzuziehen. Das macht die Grafikkarte allein, es läuft also auch weiter, während auf dem iPhone gerade die App startet; der Flug in den Play-Knopf setzt nahtlos darauf auf */
-  const stage = document.createElement('div'); stage.style.cssText = `position:absolute;left:0;top:0;width:${W}px;height:${H}px;transform-origin:${TX}px ${TY}px;will-change:transform`;
-  o.y0 = y0; stage.append(cv, word); root.append(glow, stage);
-
-  const dom = {glow:[glow.animate([{opacity:0}, {opacity:1}], {duration:700, fill:'both', easing:'ease-out'})], word:[...word.children].map((s, i) => s.animate([
-    {opacity:0, transform:`translateY(${12 * BIG}px)`}, {opacity:1, transform:'none'}      // ohne Weichzeichner: neun davon genau beim Aufprall ließen das iPhone haken
-  ], {duration:380, delay:i * 15, fill:'both', easing:'cubic-bezier(.22,.7,.25,1)'}))};
-  Object.values(dom).flat().forEach(a => a.pause());
-  /* Die Leinwand gibt den Takt vor und ruft: Schein an, Schrift rein, fertig */
-  let finish; const ended = new Promise(f => finish = f);
-  const tell = cue => {
-    if (cue === 'end') finish(); else if (cue === 'still'){ stage.animate([{transform:'scale(1)'}, {transform:'scale(1.55)'}], {duration:1700, easing:'cubic-bezier(.4,0,.8,.6)', fill:'forwards'}); setTimeout(() => go?.(), 34) } else if (cue === 'gone') gone();
-    else if (cue === 'bare'){ root.style.background = 'none'; glow.style.display = 'none'; word.style.visibility = 'hidden'; dive() }
-    else { if (cue === 'glow') cv.style.opacity = 1; dom[cue].forEach(a => a.play()) }
+  let go; window.fsCalm = new Promise(f => go = f);              // App-Dateien erst starten, wenn alle Bewegungen bei der Grafikkarte liegen (index.html)
+  let over = false, dive = null, S = null, finish; const ended = new Promise(f => finish = f), frame = () => new Promise(f => requestAnimationFrame(f));
+  const gone = () => { isGone(); root.remove() };
+  const out = () => {                                            // angetippt: kurz ausblenden
+    if (over) return; over = true; root.style.pointerEvents = 'none';
+    root.animate([{opacity:1}, {opacity:0}], {duration:260, fill:'forwards', easing:'ease-in-out'}); setTimeout(gone, 280);
   };
-
-  /* Der Titel als Bild, Buchstabe für Buchstabe genau da, wo er auf der Seite steht */
-  const titleImg = () => {
-    const f = getComputedStyle(word), h = word.offsetHeight, z = o.D * 2 / BIG, cw = Math.round(W * BIG * z), ch = Math.round(h * z);
-    const x = worker ? new OffscreenCanvas(cw, ch) : Object.assign(document.createElement('canvas'), {width:cw, height:ch}), g = x.getContext('2d');
-    g.scale(z, z); g.font = `${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;
-    [...word.children].forEach(s => { const m = g.measureText(s.textContent), a = m.fontBoundingBoxAscent, d = m.fontBoundingBoxDescent; g.fillStyle = getComputedStyle(s).color; g.fillText(s.textContent, s.offsetLeft, s.offsetTop + (s.offsetHeight - a - d) / 2 + a) });
-    return {img:worker ? x.transferToImageBitmap() : x, w:W, h:h / BIG};
+  /* Hinein in den Play-Knopf: Das Dreieck rückt in die Mitte und kommt immer schneller näher, dabei wird es zum Fenster. Dahinter steht die App, und am Ende ist das Dreieck größer als das Bild */
+  const enter = async () => {
+    if (over) return; if (!S) return out(); over = true; root.style.pointerEvents = 'none';
+    const calm = () => Promise.race([frame().then(frame), new Promise(f => setTimeout(f, 200))]);
+    await calm(); S.plate.style.opacity = 1; await calm(); root.style.background = 'none'; S.glow.style.display = 'none'; await calm();
+    const T = 900, N = 90, FULL = Math.hypot(W, H) / 2 / (9.5 * S.U) * 1.15, K = [];      // FULL = so groß füllt das Dreieck alles
+    let shut = 0;                                                // ab hier füllt die dunkle Scheibe das Bild: Was dahinter liegt, kann weg
+    for (let i = 0; i <= N; i++){
+      const u = i / N, p = Math.min(1, u * 1.25), m = p * p * (3 - 2 * p), k = FULL ** (u * u * (1.6 - .6 * u));
+      K.push({transform:`translate(${((W / 2 - TX) * m).toFixed(2)}px,${((H / 2 - TY) * m).toFixed(2)}px) scale(${k.toFixed(4)})`}); if (!shut && 34 * S.U * k > Math.hypot(W, H) * .6) shut = u;
+    }
+    const o = {duration:T, fill:'forwards', easing:'linear'};
+    const a = dive.animate(K, o); S.gold.animate([{opacity:1}, {opacity:1, offset:.1}, {opacity:0, offset:.42}, {opacity:0}], o);
+    S.hide.forEach(e => e.animate([{opacity:1}, {opacity:1, offset:shut}, {opacity:0, offset:shut + .001}, {opacity:0}], o));
+    await Promise.race([a.finished.catch(() => {}), new Promise(f => setTimeout(f, T + 300))]); gone();
   };
-
-  /* Safari: App-Dateien erst starten, wenn sich nichts mehr bewegt (oder angetippt wurde) */
-  let go; if (SAFARI) window.fsCalm = new Promise(f => go = f);
-  let worker = null, dive = null;
-  const local = () => dive = engine(cv, o, tell);
-  if (!SAFARI && cv.transferControlToOffscreen && window.Worker){
+  (async () => {
     try{
-      const url = URL.createObjectURL(new Blob([`let dive; onmessage = e => { if (e.data.cv) dive = (${engine})(e.data.cv, e.data.o, postMessage); else dive(e.data.ttl) }`], {type:'text/javascript'}));
-      worker = new Worker(url); worker.onmessage = e => tell(e.data);
-      const off = cv.transferControlToOffscreen(); worker.postMessage({cv:off, o}, [off]); dive = ttl => worker.postMessage({ttl}, ttl ? [ttl.img] : []);
-    }catch{ if (!worker) local() }
-  } else local();
+      const s = S = build(); dive = s.dive; root.append(s.glow, dive);
+      await Promise.race([Promise.all(s.imgs), new Promise(f => setTimeout(f, 400))]);
+      await frame(); await frame();                              // alles liegt fast unsichtbar bereit, dann laufen alle im selben Moment los
+      dive.style.opacity = 1; s.all.forEach(a => a.play());
+      setTimeout(go, 120); setTimeout(finish, s.end);
+    }catch(e){ console.error(e); go(); finish(); dive ||= root }
+  })();
 
-  /* Ende: erst wenn die Animation durch ist UND die App dahinter steht. Dann geht es durch den Play-Knopf in die App; angetippt wird nur kurz ausgeblendet */
-  let over = false;
-  const gone = () => { isGone(); root.remove(); worker?.terminate(); worker = null };
-  const out = () => {
-    if (over) return; over = true; root.style.pointerEvents = 'none';
-    root.animate([{opacity:1}, {opacity:0}], {duration:260, fill:'forwards', easing:'ease-in-out'});
-    setTimeout(gone, 280);
-  };
-  const enter = () => {
-    if (over) return; over = true; root.style.pointerEvents = 'none';
-    /* Erst losfliegen, wenn die Seite wieder flüssig ist: Direkt nach dem Start arbeitet die App noch kurz, der Flug würde mit einem Haker beginnen */
-    let p = 0, calm = 0, begun = 0;
-    const start = () => { if (begun) return; begun = 1; dive(titleImg()); setTimeout(gone, 3000) };      // Netz, falls keine Bilder mehr kommen
-    const wait = now => { calm = p && now - p < 25 ? calm + 1 : 0; p = now; if (calm > 1) start(); else if (!begun) requestAnimationFrame(wait) };
-    requestAnimationFrame(wait); setTimeout(start, 350);
-  };
-  ended.then(() => setTimeout(() => go?.(), 60));
   const ready = new Promise(f => window.fsLoaded = f);           // ruft index.html, sobald alle App-Dateien gelaufen sind
   const shown = new Promise(f => window.fsShown = f);            // ruft app.js, sobald die erste Ansicht steht
   Promise.all([ended, ready.then(() => Promise.race([shown, new Promise(r => setTimeout(r, 1200))]))]).then(enter);
-  root.addEventListener('pointerdown', () => { go?.(); ready.then(out) });
-  setTimeout(() => { go?.(); ready.then(out) }, 6000);           // Netz, falls der Browser Animationen anhält
+  root.addEventListener('pointerdown', () => { go(); ready.then(out) });
+  setTimeout(() => { go(); ready.then(out) }, 6000);             // Netz, falls der Browser Animationen anhält
 })();

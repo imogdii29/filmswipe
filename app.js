@@ -267,8 +267,8 @@ function slim(it){ const {id,t,o,y,k,g,a,p,pv,f,n,w,dw,pop,poster,tmdb,fname} = 
 /* r.w = wann zuletzt geschaut (nur bei Filmen, die nach dem Einrichten dazukamen, nicht beim schnellen „Filme bewerten“) */
 function setStatus(it, s, fresh){
   if (!CAT.has(it.id)){ if (!S.items[it.id]) resetFr(); S.items[it.id] = slim(it) }
-  const w = !WATCH(s) ? undefined : fresh ? Date.now() : S.r[it.id]?.w;
-  if (s){ S.r[it.id] = {...(s === 'gut3' ? {s:'seen', n:3} : {s}), at: Date.now(), ...(w !== undefined && {w})}; if (S.del) delete S.del[it.id] } else { delete S.r[it.id]; (S.del ||= {})[it.id] = Date.now() }
+  const old = S.r[it.id], w = !WATCH(s) ? undefined : fresh ? Date.now() : old?.w, o = WATCH(s) && WATCH(old?.s) ? old.o || old.at : 0;      // o = Platz in der Sammlung: Neu bewertet bleibt der Film da, wo er war
+  if (s){ S.r[it.id] = {...(s === 'gut3' ? {s:'seen', n:3} : {s}), at: Date.now(), ...(w !== undefined && {w}), ...(o && {o})}; if (S.del) delete S.del[it.id] } else { delete S.r[it.id]; (S.del ||= {})[it.id] = Date.now() }
   if (WATCH(s) && (S.likes?.[it.id] || 0) > 0) S.likes[it.id] = -Date.now();     // geschaut → fliegt von der Watchlist
   save(); dirty = true;
 }
@@ -728,12 +728,30 @@ function snSplit(it, seas){
   for (const x of seas) if (!l[x.n] && l[x.os]?.[0]) l[x.n] = [...l[x.os]];
   old.forEach(k => l[k] = [0, Date.now()]); save();
 }
+/* TMDB hat keine deutsche Beschreibung → Handlung aus der deutschen Wikipedia, sonst die englische von TMDB */
+async function plotElse(it, j, id){
+  const qid = j.external_ids?.wikidata_id || (it.id.startsWith('wd:') ? it.id.slice(3) : '');
+  if (qid) try{
+    const l = (await (await fetch(`${WD}/w/api.php?action=wbgetentities&ids=${qid}&props=sitelinks&sitefilter=dewiki&format=json&origin=*`)).json()).entities?.[qid]?.sitelinks?.dewiki?.title;
+    if (l){
+      const p = await wikiPlot('de', l).catch(() => ''); if (p) return p;
+      const i = introPlot((await (await fetch('https://de.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(l.replace(/ /g, '_')))).json()).extract); if (i.length > 60) return i;
+    }
+  }catch{}
+  try{ return (await tmdb(`/${it.k === 'tv' ? 'tv' : 'movie'}/${id}`, {language:'en-US'})).overview || '' }catch{ return '' }
+}
+/* Gibt es nirgends eine Beschreibung, steht wenigstens das da, was wir wissen. Nur zum Anzeigen, wird nicht gespeichert */
+function plotOf(it){
+  if (it.p) return it.p;
+  const a = (it.a || []).slice(0, 3), g = (it.g || []).slice(0, 2);
+  return `${it.k === 'tv' ? 'Serie' : 'Film'}${it.y ? ' aus dem Jahr ' + it.y : ''}${g.length ? ' (' + g.join(', ') + ')' : ''}${a.length ? ' mit ' + (a.length > 1 ? a.slice(0, -1).join(', ') + ' und ' + a.at(-1) : a[0]) : ''}.`;
+}
 async function detailsBase(it){
   if (!S.key) return wdEnrich(it);
   const key = 'd:'+it.id;
-  if (TM[key] && TM[key].v === 10 && Date.now() - TM[key].at < 864e5) return TM[key];
+  if (TM[key] && TM[key].v === 11 && Date.now() - TM[key].at < 864e5) return TM[key];
   const id = await tmdbId(it); if (!id) return wdEnrich(it);
-  const j = await tmdb(`/${it.k==='tv'?'tv':'movie'}/${id}`, {append_to_response:'credits,watch/providers,images' + (it.k === 'tv' ? ',external_ids,episode_groups' : ',release_dates'), include_image_language:'de,en,null'});
+  const j = await tmdb(`/${it.k==='tv'?'tv':'movie'}/${id}`, {append_to_response:'credits,watch/providers,images' + (it.k === 'tv' ? ',external_ids,episode_groups' : ',external_ids,release_dates'), include_image_language:'de,en,null'});
   const pr = j['watch/providers']?.results?.DE || {};
   const IMG = 'https://image.tmdb.org/t/p/';
   const pv = (list, t) => (list||[]).map(p => ({n:p.provider_name, logo:p.logo_path ? IMG+'w92'+p.logo_path : null, t, url:null}));
@@ -746,16 +764,16 @@ async function detailsBase(it){
     pp = sharpPoster(pp, [...(j.images?.posters || []), ...l], j.original_language);
   }catch{}
   const today = new Date().toISOString().slice(0, 10);
-  const d = {v:10, alt:altPoster(j.images?.posters, [pp, j.poster_path]), at:Date.now(), kd:kinoStart(j), imdb:j.imdb_id || j.external_ids?.imdb_id || null,
+  const d = {v:11, alt:altPoster(j.images?.posters, [pp, j.poster_path]), at:Date.now(), kd:kinoStart(j), imdb:j.imdb_id || j.external_ids?.imdb_id || null,
     seas:it.k === 'tv' ? await seasonsOf(j, today) : [],
     castFull:(j.credits?.cast||[]).slice(0,40).map(c => ({n:c.name, r:c.character, img:c.profile_path ? IMG+'w185'+c.profile_path : null})),
     provs, link: pr.link || null,
     prov:[...new Set((pr.flatrate||[]).concat(pr.free||[], pr.ads||[]).map(p=>p.provider_name))],
-    plot:j.overview||'', coll:j.belongs_to_collection ? {id:j.belongs_to_collection.id, name:j.belongs_to_collection.name} : null,
+    plot:j.overview || (it.p ? '' : await plotElse(it, j, id)), coll:j.belongs_to_collection ? {id:j.belongs_to_collection.id, name:j.belongs_to_collection.name} : null,
     poster:pp ? 'https://image.tmdb.org/t/p/w500'+pp : null};
   if (pp && posterKnown(it) !== d.poster) usePoster(it, d.poster);
   TM[key] = d; saveTM();
-  if (!it.a?.length && d.cast.length) it.a = d.cast.slice(0,3);
+  if (!it.a?.length && d.castFull.length) it.a = d.castFull.slice(0, 3).map(c => c.n);
   if (d.plot && (!it.p || (!CAT.has(it.id) && (it.pv || 0) < 2))){ it.p = d.plot; it.pv = 2 }
   if (S.items[it.id]) { S.items[it.id].a = it.a; S.items[it.id].p = it.p; S.items[it.id].pv = it.pv; saveCalm(); }
   return d;
@@ -1179,7 +1197,7 @@ function primeIt(it){
     if (d.plot && (CAT.has(it.id) ? !it.p : (d.pv || 0) > (it.pv || 0))){ it.p = d.plot; it.pv = d.pv }
   }
   const t = TM['d:' + it.id];
-  if (t){ if (!it.a?.length && t.cast?.length) it.a = t.cast.slice(0, 3); if (t.plot && !it.p) it.p = t.plot; if (t.v === 6 && t.poster && it.poster?.includes('image.tmdb.org')) it.poster = t.poster }      // schon mal ein schärferes Plakat gefunden
+  if (t){ if (!it.a?.length && t.castFull?.length) it.a = t.castFull.slice(0, 3).map(c => c.n); if (t.plot && !it.p) it.p = t.plot; if (t.v === 6 && t.poster && it.poster?.includes('image.tmdb.org')) it.poster = t.poster }      // schon mal ein schärferes Plakat gefunden
   return it;
 }
 async function wdEnrich(it){
@@ -1441,7 +1459,7 @@ function cardDetails(deck){
   deckList.slice(0,3).forEach(it => details(it).then(d => {
     const c = deck.querySelector(`.cardx[data-id="${CSS.escape(it.id)}"]`); if (!c) return;
     if (it.a?.length) c.querySelector('.cast').innerHTML = 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>';
-    if (it.p) c.querySelector('.plot').textContent = it.p;
+    c.querySelector('.plot').textContent = plotOf(it);
     setLogos(c.querySelector('.plogos'), d, it); freshPoster(c, it, true);
   }).catch(()=>{}));
 }
@@ -1916,7 +1934,7 @@ function fyCard(r, i){
   const it = primeIt(r.it), s = st(it.id);
   const fr = it.f ? `<span class="tag fr">${it.n ? 'Teil ' + it.n : esc(frName(it))}</span>` : '';      // die Reihe steht im Titel und im Film-Fenster, hier reicht der Teil
   const pu = knownPoster(it);
-  return `<div class="fyc${!it.p && noPlot.has(it.id) ? ' noplot' : ''}" data-i="${i}" data-id="${esc(it.id)}"><div class="bg" ${pu && !pu.includes('image.tmdb.org') ? `style="background-image:url('${esc(pu)}')"` : ''}></div>
+  return `<div class="fyc${it.p && it.a?.length && cachedDet(it) ? '' : ' wait'}" data-i="${i}" data-id="${esc(it.id)}"><div class="bg" ${pu && !pu.includes('image.tmdb.org') ? `style="background-image:url('${esc(pu)}')"` : ''}></div>
     <div class="in">
       ${(r.reason ??= recReason(r.it)) ? `<p class="reason"><svg viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/></svg><span>${esc(r.reason)}</span></p>` : ''}
       <div class="pwrap">${posterSlot(it)}</div>
@@ -2149,12 +2167,7 @@ function renderFY(keepPos){
   if (!box.querySelector('.fyc')) box.innerHTML = '';
   fySync(true);
 }
-/* Keine Beschreibung gefunden: Platz dafür weg, Poster größer, Text rutscht nach unten (style.css: .noplot). Erst wenn die Suche durch ist */
-const noPlot = new Set();
-function fyPlot(el, it){
-  if (it.p) noPlot.delete(it.id); else noPlot.add(it.id);
-  el.classList.toggle('noplot', !it.p);
-}
+/* Solange Besetzung und Beschreibung noch laden, ist ihr Platz freigehalten (style.css: .wait). Danach ist jede Zeile nur so hoch wie ihr Inhalt */
 function fyMount(el){
   const it = item(el.dataset.id); if (it) fitTitle(el, cachedDet(it));
   if (it) softBg(el, knownPoster(it));
@@ -2164,10 +2177,10 @@ function fyMount(el){
     if (!el.isConnected) return;
     setLogos(el.querySelector('.plogos'), d, it);
     if (it.a?.length) el.querySelector('.cast').innerHTML = 'Mit <b>'+it.a.slice(0,3).map(esc).join(', ')+'</b>';
-    if (it.p) el.querySelector('.plot').textContent = it.p;
-    fyPlot(el, it); fyLong(el); freshPoster(el, it, true);
+    el.querySelector('.plot').textContent = plotOf(it);
+    el.classList.remove('wait'); fyLong(el); freshPoster(el, it, true);
     return imdbNote(it, d).then(v => { if (!v || !el.isConnected || el.querySelector('.meta .imdb')) return; el.querySelector('.meta .yr').insertAdjacentHTML('afterend', imHTML(v)); fitMeta(el) });
-  }).catch(() => {});
+  }).catch(() => { if (!el.classList.contains('wait')) return; el.querySelector('.plot').textContent = plotOf(it); el.classList.remove('wait'); fyLong(el) });
 }
 function fyStates(el){ const id = el.dataset.id, s = st(id);
   const m = el.querySelector('.meta'), h = NUM[s] ? `<span class="fyr">${pkn(NUM[s])}</span>` : '', o = m?.querySelector('.fyr');
@@ -2216,7 +2229,7 @@ function fyLayout(dy, anim, ms = 300){
 /* „Mehr“ nur zeigen, wenn die Beschreibung wirklich abgeschnitten ist */
 function fyLong(card){
   const p = card.querySelector('.plot'), b = card.querySelector('.more');
-  if (p && b && p.clientHeight && !card.classList.contains('dopen')) b.style.visibility = p.scrollHeight > p.clientHeight + 2 ? '' : 'hidden';
+  if (p && b && p.clientHeight && !card.classList.contains('dopen')) b.hidden = p.scrollHeight <= p.clientHeight + 2;
 }
 /* Beschreibung auf/zu: der Text wächst nach oben über das Poster. Was er höher wird, zieht der negative Abstand wieder ab –
    dadurch bleibt das Poster genau gleich groß. desc = Zustand, dopen = ganzer Text sichtbar (beim Zuklappen bis zum Schluss) */
@@ -2442,7 +2455,7 @@ const fCount = () => (F.k?1:0) + F.g.length + (F.yr?1:0) + (F.actor?1:0) + (F.di
 const fActive = () => fCount() > 0;
 const yrOk = y => { if (!F.yr) return true; if (!y) return false; const now = new Date().getFullYear();
   if (F.yr === 'neu') return y >= now - 1; if (F.yr === 'alt') return y < 1980; return y >= +F.yr && y < +F.yr + 10 };
-const fMatch = it => it && (!F.k || it.k === F.k) && F.g.every(g => (it.g||[]).includes(g)) && yrOk(it.y) && !(it.y > new Date().getFullYear());
+const fMatch = (it, gx) => it && (!F.k || it.k === F.k) && F.g.every(g => (gx || it.g || []).includes(g)) && yrOk(it.y) && !(it.y > new Date().getFullYear());
 function renderFChips(){
   const c = [];
   if (F.k) c.push(['k', F.k === 'tv' ? 'Serien' : 'Filme']);
@@ -2468,13 +2481,18 @@ $('#fbtn').onclick = () => {
     <h5>Was?</h5>${seg('k', [['','Alles'],['movie','Filme'],['tv','Serien']], T.k)}
     <h5>Genre</h5><div class="fgen">${GENRES.map(g => `<button data-g="${g}" class="${T.g.includes(g)?'on':''}">${g}</button>`).join('')}</div>
     <h5>Erschienen</h5><div class="fgen" data-f="yr">${YEARS.map(([v,l]) => `<button data-v="${v}" class="${T.yr===v?'on':''}">${l}</button>`).join('')}</div>
-    <h5>Schauspieler:in</h5><input class="fin" id="fact" placeholder="z. B. Leonardo DiCaprio" value="${esc(T.actor)}" autocomplete="off">
-    <h5>Regie</h5><input class="fin" id="fdir" placeholder="z. B. Christopher Nolan" value="${esc(T.dir)}" autocomplete="off">
+    <h5>Schauspieler:in</h5><input class="fin" id="fact" placeholder="z. B. Leonardo DiCaprio" value="${esc(T.actor)}" autocomplete="off" autocorrect="off" spellcheck="false"><div class="fsug" data-for="fact"></div>
+    <h5>Regie</h5><input class="fin" id="fdir" placeholder="z. B. Christopher Nolan" value="${esc(T.dir)}" autocomplete="off" autocorrect="off" spellcheck="false"><div class="fsug" data-for="fdir"></div>
     <h5>Sortieren</h5>${seg('sort', [['pop','Beliebteste'],['new','Neueste']], T.sort)}
     <div class="dlgb"><button class="btn ghost" id="freset">Zurücksetzen</button><button class="btn" id="fok">Anzeigen</button></div>`;
   openSheet(draw());
-  const sc = $('#sheetc');
+  const sc = $('#sheetc'); let sgT = 0, sgN = 0;
+  const sug = (id, l) => { const b = sc.querySelector(`.fsug[data-for="${id}"]`); if (b) b.innerHTML = l.map(p => `<button data-sug="${esc(p.n)}">${p.img ? `<img src="${esc(p.img)}" alt="" referrerpolicy="no-referrer">` : ''}${esc(p.n)}</button>`).join('') };
+  sc.oninput = e => { const {id, value} = e.target; if (id !== 'fact' && id !== 'fdir') return; clearTimeout(sgT); const n = ++sgN;
+    if (value.trim().length < 3) return sug(id, []);
+    sgT = setTimeout(() => findPeople(value.trim(), id === 'fdir').then(l => { if (n === sgN) sug(id, l.filter(p => p.pop > .3).slice(0, 4)) }).catch(() => {}), 280) };
   sc.onclick = e => {
+    const sb = e.target.closest('[data-sug]'); if (sb){ const w = sb.parentNode; sgN++; $('#' + w.dataset.for).value = sb.dataset.sug; w.innerHTML = ''; return }
     const g = e.target.closest('[data-g]');
     if (g){ const i = T.g.indexOf(g.dataset.g); i < 0 ? T.g.push(g.dataset.g) : T.g.splice(i,1); g.classList.toggle('on'); return }
     const v = e.target.closest('[data-v]');
@@ -2510,12 +2528,78 @@ async function wdByPerson(pid, prop){
     return CATALOG.find(c => c.k === x.k && Math.abs((c.y||0) - (x.y||0)) <= 1 && ((c.w && x.w && norm(c.w) === norm(x.w)) || norm(c.o) === norm(x.o) || norm(c.t) === norm(x.t))) };
   return PERSON[key] = ids.map(i => item('wd:' + i) || catFor(recs.get('wd:' + i))).filter(Boolean);
 }
+/* Namen finden, auch falsch geschrieben („Jack Gylenhal“ → Jake Gyllenhaal): erst TMDB, dann die Tippfehler-Suche von Wikipedia und die einzelnen Wörter */
+async function wikiNames(q){
+  const get = async l => (await (await fetch(`https://${l}.wikipedia.org/w/api.php?action=opensearch&profile=fuzzy&limit=6&format=json&origin=*&search=${encodeURIComponent(q)}`)).json())[1] || [];
+  const l = (await Promise.all(['de', 'en'].map(x => get(x).catch(() => [])))).flat().map(n => n.replace(/\s*\([^)]*\)$/, ''));
+  return l.filter((n, i) => l.findIndex(x => norm(x) === norm(n)) === i);
+}
+/* Wie gut passt ein Name zur Eingabe? 0 = gar nicht, 1 = genau */
+function nameNear(q, name){
+  const a = norm(q).split(' ').filter(Boolean), b = norm(name).split(' ').filter(Boolean); if (!a.length) return 0;
+  let sum = 0;
+  for (const w of a){
+    const tol = w.length >= 8 ? 3 : w.length >= 4 ? 2 : w.length >= 3 ? 1 : 0;
+    const best = Math.max(0, ...b.map(n => { if (n === w) return 1; if (w.length >= 2 && n.startsWith(w)) return .95; const d = editDist(w, n, tol); return d <= tol && d < w.length / 1.5 ? 1 - d / Math.max(w.length, n.length) : 0 }));
+    if (!best) return 0; sum += best;
+  }
+  return sum / a.length;
+}
+const PQ = new Map();
+function findPeople(q, dir){
+  const k = norm(q); if (!S.key || k.length < 2) return Promise.resolve([]);
+  if (!PQ.has(k)){ PQ.set(k, (async () => {
+    const ask = async n => (await tmdb('/search/person', {query:n})).results || [], out = new Map(), take = l => l.forEach(p => { const s = nameNear(q, p.name); if (s && !p.adult) out.set(p.id, {id:p.id, n:p.name, s, pop:p.popularity || 0, dir:p.known_for_department === 'Directing', img:p.profile_path ? 'https://image.tmdb.org/t/p/w185' + p.profile_path : null}) });
+    take(await ask(q));
+    if (![...out.values()].some(p => p.pop > 1)){
+      const names = (await wikiNames(q)).filter(n => nameNear(q, n)).slice(0, 2), ws = k.split(' ').filter(w => w.length >= 4).sort((a, b) => b.length - a.length).slice(0, 2);
+      (await Promise.all([...names, ...ws].map(n => ask(n).catch(() => [])))).forEach(take);
+    }
+    return [...out.values()];
+  })().catch(e => { PQ.delete(k); throw e })) }
+  const w = p => p.s * 4 + Math.log10(p.pop + 1) * 1.5 + (dir && p.dir ? 1.5 : 0);
+  return PQ.get(k).then(l => [...l].sort((a, b) => w(b) - w(a)));
+}
+/* Alles, wo die Person mitspielt (oder Regie führt). gx = Genres von TMDB: Unsere eigenen Einträge kennen oft nur zwei, dann fehlte z. B. „Thriller“ */
+const PT = new Map();
+function personTitles(p, dir){
+  const k = p.id + (dir ? 'd' : 'a');
+  if (!PT.has(k)) PT.set(k, tmdb(`/person/${p.id}/combined_credits`).then(j => {
+    const m = new Map();
+    for (const x of (dir ? (j.crew || []).filter(c => c.job === 'Director') : (j.cast || []).filter(c => !/\b(self|himself|herself|selbst)\b|archiv/i.test(c.character || '')))){
+      if ((x.genre_ids || []).some(g => [10763, 10764, 10767].includes(g)) || (x.media_type === 'tv' && !dir && x.episode_count < 2)) continue;
+      const y = fromTmdb(x); if (y && y.y && (y.poster || y.votes > 20)) m.set(y.id, y);
+    }
+    const l = [...m.values()].map(x => ({x, it:knownTwin(x) || x}));
+    return l.map(({x, it}) => { if (!item(it.id)) POOL.set(it.id, it); return {it, gx:[...new Set([...(it.g || []), ...x.g])], votes:x.votes} }).sort((a, b) => b.votes - a.votes);
+  }).catch(e => { PT.delete(k); throw e }));
+  return PT.get(k);
+}
 async function filterSearch(q){
   const tok = qTok, box = $('#results'), nq = norm(q);
   const tmatch = it => !nq || norm(it.t).includes(nq) || norm(it.o).includes(nq) || (it.f && norm(frName(it)).includes(nq));
   const sortF = a => a.sort((x,y) => F.sort === 'new' ? (y.y||0) - (x.y||0) || (y.pop??120) - (x.pop??120) : (y.pop??120) - (x.pop??120));
   let base, head = 'Ergebnisse';
   const person = F.actor || F.dir;
+  if (person && S.key){
+    box.innerHTML = '<p class="muted">Suche Filme …</p>';
+    try{
+      const lists = [], who = [];
+      for (const [f, dir] of [['actor', false], ['dir', true]]){
+        if (!F[f]) continue;
+        const [p] = await findPeople(F[f], dir); if (tok !== qTok) return;
+        if (!p){ box.innerHTML = `<p class="muted">„${esc(F[f])}“ haben wir nicht gefunden. Probier nur den Nachnamen.</p>`; return }
+        if (F[f] !== p.n){ F[f] = p.n; renderFChips() }                    // richtig geschrieben übernehmen
+        lists.push(await personTitles(p, dir)); who.push((dir ? 'Regie: ' : 'Mit ') + p.n);
+      }
+      if (tok !== qTok) return;
+      const l = lists.reduce((a, b) => a.filter(x => b.some(y => y.it.id === x.it.id))).filter(x => fMatch(x.it, x.gx) && tmatch(x.it));
+      if (F.sort === 'new') l.sort((a, b) => (b.it.y || 0) - (a.it.y || 0) || b.votes - a.votes);
+      box.innerHTML = l.length ? `<div class="sec">${esc(who.join(' · '))} · ${l.length}</div>${l.slice(0, 80).map(x => resRow(x.it)).join('')}` : `<p class="muted">${esc(who.join(' · '))}: Mit diesem Filter ist nichts dabei. Lockere ihn ein bisschen.</p>`;
+      fillPosters(box);
+    }catch{ if (tok === qTok) box.innerHTML = '<p class="muted">TMDB antwortet gerade nicht. Versuch es gleich nochmal.</p>' }
+    return;
+  }
   if (person){
     box.innerHTML = '<p class="muted">Suche Filme …</p>';
     try{
@@ -2573,7 +2657,7 @@ function matchScore(it, nq, qw){
   if ((it.a||[]).some(a => norm(a).includes(nq))) return 45;
   // Wort für Wort mit Tippfehler-Toleranz
   const words = [...new Set(`${t} ${o} ${fr} ${(it.a||[]).map(norm).join(' ')}`.split(' ').filter(Boolean))];
-  let sum = 0;
+  let sum = 0, miss = qw.length > 2 ? Math.floor(qw.length / 3) : 0;      // bei langen Eingaben darf ein Wort danebenliegen
   for (const q of qw){
     let best = 0;
     for (const w of words){
@@ -2581,7 +2665,7 @@ function matchScore(it, nq, qw){
       const tol = tolerance(q);
       if (tol && editDist(q, w.slice(0, q.length + tol), tol) <= tol) best = Math.max(best, .8);
     }
-    if (!best) return 0;
+    if (!best && miss-- <= 0) return 0;
     sum += best;
   }
   return 20 + 20 * sum / qw.length;
@@ -2682,6 +2766,30 @@ $('#gbar').onclick = e => { const b = e.target.closest('[data-q]'); if (!b) retu
   if (q) qSave({q}); else sOpen = false;
   $('#q').value = q; search(q); $('#results').scrollTop = 0; if (q) b.scrollIntoView({inline:'center', block:'nearest', behavior:'smooth'}) };
 $('#results').addEventListener('click', e => { const m = e.target.closest('[data-q]'); if (!m) return; e.stopPropagation(); qSave({q:m.dataset.q}); $('#q').value = m.dataset.q; $('#q').blur(); search(m.dataset.q) }, true);
+/* TMDB versteht keine Tippfehler. Findet es nichts Bekanntes, das so heißt, holt Wikipedia die richtige Schreibweise und wir fragen damit nochmal. fix = richtig geschriebener Titel */
+async function tmdbTitles(q){
+  const ask = async x => (await tmdb('/search/multi', {query:x, include_adult:false})).results || [], conv = l => l.map(x => fromTmdb(x)).filter(Boolean);
+  const nq = norm(q), qw = nq.split(' ').filter(w => w.length >= 2), res = await ask(q), titles = conv(res);
+  if (titles.some(x => x.votes >= 50 && matchScore(x, nq, qw) >= 65) || nq.length < 4) return {titles, res, fix:''};
+  const cq = nq.replace(/ /g, ''), max = Math.min(4, Math.ceil(cq.length * .25)), dist = n => { const c = norm(n).replace(/ /g, ''); return Math.min(editDist(cq, c, max), editDist(cq, c.slice(0, cq.length), max) + .5) };
+  const names = (await wikiNames(q).catch(() => [])).map(n => [dist(n), n]).filter(x => x[0] <= max && norm(x[1]) !== nq).sort((a, b) => a[0] - b[0]).slice(0, 3).map(x => x[1]);
+  const more = await Promise.all(names.map(n => ask(n).then(conv).catch(() => []))), good = []; let fix = '';
+  more.forEach((l, i) => { const nn = norm(names[i]), w = nn.split(' '), hit = l.filter(x => x.votes >= 20 && matchScore(x, nn, w) >= 65); if (hit.length && !fix) fix = names[i]; good.push(...hit.slice(0, 8)) });
+  const all = [...good, ...titles]; return {titles:all.filter((x, i) => all.findIndex(y => y.id === x.id) === i), res, fix};
+}
+/* „Ähnlich wie …“ zum besten Treffer */
+async function alike(it){
+  const key = 'r:' + it.id; let list = TM[key]?.at > Date.now() - 3 * 864e5 ? TM[key].list : null;
+  if (!list){
+    const id = await tmdbId(it); if (!id) return [];
+    list = ((await tmdb(`/${it.k === 'tv' ? 'tv' : 'movie'}/${id}/recommendations`)).results || []).slice(0, 12).map(x => fromTmdb(x, it.k)).filter(x => x?.poster);
+    TM[key] = {at:Date.now(), list}; saveTM();
+  }
+  const l = list.map(x => knownTwin(x) || x); l.forEach(x => { if (!item(x.id)) POOL.set(x.id, x) }); return l;
+}
+$('#results').addEventListener('click', e => { const b = e.target.closest('[data-pall]'); if (!b) return; e.stopPropagation();
+  Object.assign(F, {k:'', g:[], yr:'', actor:'', dir:'', sort:'pop', [b.dataset.pall]:b.dataset.pn}); $('#q').value = ''; $('#q').blur(); renderFChips(); search('') }, true);
+const QSTOP = new Set('der die das den dem ein eine einen von vom mit wo und in im am an auf the of and film filme serie serien'.split(' '));
 async function search(q){
   const tok = ++qTok, box = $('#results'), nq = norm(q);
   gbarMark(q); searchMode();
@@ -2696,7 +2804,7 @@ async function search(q){
     fillPosters(box);
     return;
   }
-  const qw = nq.split(' ').filter(w => w.length >= 2);
+  let qw = nq.split(' ').filter(w => w.length >= 2); { const l = qw.filter(w => !QSTOP.has(w)); if (l.length) qw = l }      // „der film mit dem hai“ → nur „hai“ zählt
   const pool = new Map([...CATALOG, ...Object.values(S.items).map(x => item(x.id)), ...POOL.values()].filter(Boolean).map(i => [i.id, i]));
   const uniq = [...pool.values()].map(it => [matchScore(it, nq, qw), it]).filter(x => x[0] > 0)
     .sort((a,b) => b[0] - a[0] || ((b[1].pop ?? 120) - (a[1].pop ?? 120))).map(x => x[1]).reduce((l, it) => {           // jeder Film nur einmal, der bewertete Eintrag gewinnt
@@ -2704,15 +2812,20 @@ async function search(q){
       if (i < 0) l.push(it); else if (!st(l[i].id) && st(it.id)) l[i] = it;
       return l }, []).slice(0, 20);
   // Kein Titel fängt so an → wahrscheinlich vertippt: oben „Meintest du …?“ mit dem besten Treffer
-  const exact = uniq.some(it => matchScore(it, nq, qw) >= 65);
+  const best = Math.max(0, ...uniq.map(it => matchScore(it, nq, qw))), exact = best >= 65, near = best >= 41;
+  if (exact) for (let i = uniq.length; i--;) if (matchScore(uniq[i], nq, qw) < 41) uniq.splice(i, 1);      // richtig getippt → nichts nur entfernt Ähnliches daneben
+  let fix = '', who = null, like = null;      // richtige Schreibweise · Person und ihre Titel · Ähnliches zum besten Treffer
   let kwHit = null;       // Suchbegriff ist ein Genre/Stichwort bei TMDB (z. B. „heist“, „time loop“)
   const draw = (remote, loading) => {
     const top = !exact && !kwHit && (uniq[0] || remote[0]);
-    const sug = top && !norm(top.t).includes(nq) && !norm(top.o).includes(nq) ? meantHTML(top.t) : '';
+    const mean = exact || kwHit ? '' : fix || (!who && top && !norm(top.t).includes(nq) && !norm(top.o).includes(nq) ? top.t : ''), sug = mean ? meantHTML(mean) : '';
+    const used = new Set([...uniq, ...remote].map(x => x.id)), rows = l => l.filter(x => !used.has(x.id) && used.add(x.id)).map(resRow).join('');
     const kwb = kwHit ? `<button class="kwgo" data-kw="${esc(kwHit.name)}"><b>Genre „${esc(kwHit.name)}“</b><span>Alle Filme & Serien dazu anzeigen →</span></button>` : '';
-    box.innerHTML = kwb + sug + (uniq.length ? `<div class="sec">Treffer</div>${uniq.map(resRow).join('')}` : '') +
-      (remote.length ? `<div class="sec">${uniq.length ? 'Das könntest du auch meinen' : 'Treffer'}</div>${remote.map(resRow).join('')}` : '') +
-      (loading ? '<p class="muted">Suche …</p>' : (!uniq.length && !remote.length ? '<p class="muted">Nichts gefunden. Probier einen anderen Begriff – zum Beispiel eine Figur, einen Schauspieler oder den englischen Titel.</p>' : ''));
+    const A = uniq.length ? `<div class="sec">Treffer</div>${uniq.map(resRow).join('')}` : '', B = remote.length ? `<div class="sec">${uniq.length && !(fix && !near) ? 'Das könntest du auch meinen' : 'Treffer'}</div>${remote.map(resRow).join('')}` : '';
+    const P = who ? `<div class="sec">${who.dir ? 'Von' : 'Mit'} ${esc(who.p.n)} · ${who.l.length}</div>${who.l.slice(0, 8).map(resRow).join('')}${who.l.length > 8 ? `<button class="gfset" data-pall="${who.dir ? 'dir' : 'actor'}" data-pn="${esc(who.p.n)}">Alle ${who.l.length} anzeigen und filtern →</button>` : ''}` : '';
+    const L = like ? rows(like.l) : '';
+    box.innerHTML = kwb + sug + (exact ? A + P + B : fix && !near ? B + P + A : P + A + B) + (L ? `<div class="sec">Ähnlich wie „${esc(like.t)}“</div>${L}` : '') +
+      (loading ? '<p class="muted">Suche …</p>' : (!uniq.length && !remote.length && !who ? '<p class="muted">Nichts gefunden. Probier einen anderen Begriff – zum Beispiel eine Figur, einen Schauspieler oder den englischen Titel.</p>' : ''));
     fillPosters(box);
   };
   draw([], q.length > 1);
@@ -2722,8 +2835,9 @@ async function search(q){
   let remote = [];
   try{
     if (S.key){
-      const j = await tmdb('/search/multi', {query:q, include_adult:false});
-      remote = (j.results||[]).map(x => fromTmdb(x)).filter(x => x && !dupOfCatalog(x)).slice(0, 15);
+      const j = await tmdbTitles(q); if (tok !== qTok) return; fix = j.fix;
+      const tw = j.titles.slice(0, 18).map(x => knownTwin(x) || x);          // was wir schon kennen, unter unserem Eintrag
+      remote = tw.filter((x, i) => tw.findIndex(y => y.id === x.id) === i && !uniq.some(y => y.id === x.id));
       remote.forEach(x => { if (!item(x.id)) POOL.set(x.id, x) });
       if (!exact && q.trim().length >= 4){ try{ const kj = await tmdb('/search/keyword', {query:q.trim()}); kwHit = (kj.results || []).find(x => norm(x.name) === nq) || null }catch{} }
     }
@@ -2733,7 +2847,13 @@ async function search(q){
     return l.map(x => x && (item(x.id) || x)).filter(x => { if (!x) return false; const k = norm(x.o || x.t) + '|' + x.y; if (shown.has(x.id) || keys.has(k)) return false; shown.add(x.id); keys.add(k); return true }).slice(0, 20) };
   const timeout = (p, ms) => Promise.race([p.catch(() => []), new Promise(r => setTimeout(() => r([]), ms))]);
   const pa = timeout(smartRemote(q), 9000), pb = S.key ? Promise.resolve([]) : timeout(wdSearch(q), 9000);
-  let a = null, b = null;
+  let a = null, b = null; const again = () => { if (tok === qTok) draw(clean([...remote, ...(a || []), ...(b || [])]), a === null || b === null) };
+  if (S.key){
+    // Name eingegeben? Dann die Filme der Person dazu. Ein genau passender Titel geht vor, außer die Person ist bekannt
+    if (!fix && nq.length >= 4) findPeople(q).then(async ([p]) => { if (!p || p.s < .6 || p.pop < (exact ? 4 : .8)) return; const l = await personTitles(p, p.dir); if (l.length){ who = {p, dir:p.dir, l:l.map(x => x.it)}; again() } }).catch(() => {});
+    const fn = norm(fix), hit = exact ? uniq[0] : fix ? [...uniq, ...remote].map(x => [matchScore(x, fn, fn.split(' ')), x]).sort((a, b) => b[0] - a[0])[0]?.[1] : near ? uniq[0] : uniq.length ? null : remote[0];
+    if (hit) alike(hit).then(l => { if (l.length){ like = {t:hit.t, l}; again() } }).catch(() => {});
+  }
   pa.then(x => { a = x; if (tok === qTok) draw(clean([...remote, ...a, ...(b || [])]), b === null) });
   pb.then(x => { b = x; if (tok === qTok) draw(clean([...remote, ...(a || []), ...b]), a === null) });
   await Promise.all([pa, pb]);
@@ -3007,7 +3127,7 @@ async function openDetail(it, from, pop){
   winGo?.();
   if (cur === 'fuerdich') fyLook.add(it.id);
   $('#det').classList.toggle('goldf', !!isFav(it.id));      // Lieblingsfilm oder -serie: Fenster in Gold
-  detIt = it; detFrom = from && from.isConnected ? from : null;
+  detIt = it; detFrom = from && from.isConnected ? from : null; detPush();
   detRate = null;
   const inRecent = cur === 'profil' && profTab === 'recent' && !allMode;      // von „Zuletzt“ aus geöffnet → dort auch wieder herausnehmbar
   let rateOpen = false, full = false, dd = detailsKnown(it), loading = !dd, castShown = 40, castX = 0, castBusy = false, tvList = [], snAll = false, snEd = false, im = imKnown(it, dd);
@@ -3043,7 +3163,7 @@ async function openDetail(it, from, pop){
         </div>
       </div>
       <div class="dmid">
-        ${wait && !it.p ? '<p class="dplot short pskel" aria-hidden="true"><i class="skel"></i><i class="skel"></i><i class="skel"></i></p>' : `<p class="dplot ${full?'full':''}" data-plot>${esc(it.p || 'Keine Beschreibung verfügbar.')}</p>`}
+        ${wait && !it.p ? '<p class="dplot short pskel" aria-hidden="true"><i class="skel"></i><i class="skel"></i><i class="skel"></i></p>' : `<p class="dplot ${full?'full':''}" data-plot>${esc(plotOf(it))}</p>`}
         ${wait ? '<h4>Besetzung</h4>' + CAST_SKEL : castL.length ? `<h4>Besetzung${castN > 1 ? ` <small>${castN}</small>` : ''}</h4><div class="castw"><div class="dcast">${castL.slice(0, castShown).map(castHTML).join('')}</div><button class="cnext" data-castnext aria-label="Weitere Schauspieler"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></div>` : ''}
         ${(isWatched(it.id) && S.r[it.id].w > 0) || phList(it.id).length ? `<h4>Deine Bilder</h4><div class="phrow">${phList(it.id).map(p => `<div><button class="phi" data-phi="${p}" data-phgo="${p}" aria-label="Bild ansehen"></button><button class="phx" data-phx="${p}" aria-label="Bild löschen">${XS}</button></div>`).join('')}<button class="pha" data-phadd aria-label="Bild hinzufügen">${PLUS}</button></div>` : ''}
         ${inRecent && S.r[it.id]?.w > 0 ? `<button class="dunrec" data-unrec><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/></svg>Aus „Zuletzt“ entfernen</button>` : ''}
@@ -3446,10 +3566,22 @@ function zoomDetail(el, open, dy = 0, drag = null){
     me.stop();
   })();
 }
+/* Das Film-Fenster ist ein eigener Schritt im Verlauf des Browsers: Die Zurück-Geste vom iPhone (und die Zurück-Taste bei Android) schließt damit nur den Film,
+   man bleibt in der Liste. Zu geht es auch anders (X, Wischen), dann wird der Schritt kurz danach wieder weggeräumt. */
+let detBack = false;
+if (window.history.state?.det) window.history.replaceState(null, '');
+function detPush(){ if (!window.history.state?.det) window.history.pushState({det:1}, '') }
+function detPop(){ setTimeout(() => { if (!detIt && window.history.state?.det){ detBack = true; window.history.back() } }, 420) }
+window.addEventListener('popstate', e => {
+  if (detBack){ detBack = false; if (detIt) detPush(); return }          // selbst weggeräumt; inzwischen schon der nächste Film offen → neuer Schritt
+  if (!detIt || e.state?.det) return;
+  if (CFM) closeConfirm(false);
+  const own = e.hasUAVisualTransition; closeDetail(0, null, own); if (own) $('#det').hidden = true;      // das iPhone hat die Seite schon selbst weggeschoben
+});
 function closeDetail(dy = 0, drag = null, fade){      // fade = nur ausblenden, das Poster fliegt selbst weiter (flySeen)
   if (!detIt) return;
   opTok++; const d = $('#det'), id = detIt.id, pop = d.classList.contains('pop'); let el = detFrom;
-  detIt = null; detRate = null;
+  detIt = null; detRate = null; detPop();
   if (pop || !el) TV?.b.replaceChildren(), TV = null; else trailerOff();      // Ton sofort aus; beim Zurückfliegen in die Kachel steht oben wieder das Poster
   if (GAL){ galGo(GAL, 0, false); GAL = null }
   // Liste inzwischen neu gezeichnet? Dann in die neue Kachel desselben Films zurück
@@ -3481,7 +3613,7 @@ function dragReset(){
   box.addEventListener('pointerdown', e => {
     if (e.button > 0 || !e.isPrimary || !detIt || CFM) return;
     const side = e.pointerType !== 'mouse' && (edge(e.clientX) || !(e.target.closest('.dcast,.drow,.phrow') || (GAL?.i > 0 && e.target.closest('.dhero'))));        // Besetzung und Reihe lassen sich selbst seitlich schieben
-    const down = box.scrollTop <= 0 && !e.target.closest('button,a');
+    const down = e.pointerType === 'mouse' && box.scrollTop <= 0 && !e.target.closest('button,a');      // mit dem Finger: siehe unten
     g = side || down ? {id:e.pointerId, x0:e.clientX, y0:e.clientY, t0:e.timeStamp, side, down, on:'', v:0} : null;
   });
   box.addEventListener('pointermove', e => {
@@ -3509,6 +3641,39 @@ function dragReset(){
   };
   box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
   box.addEventListener('click', e => { if (noClick){ e.stopPropagation(); e.preventDefault() } }, true);
+}
+/* Mit dem Finger nach unten: ganz oben ziehen schließt den Film. Auch wenn man von weiter unten hochscrollt und oben einfach weiterzieht.
+   Eigene Touch-Ereignisse, weil der Browser die anderen abbricht, sobald er selbst scrollt */
+{
+  const box = $('#det .dbox'); let T = null;
+  const back = () => { const t = box.style.transform; dragReset(); if (t) box.animate([{transform:t}, {transform:'none'}], {duration:240, easing:'cubic-bezier(.2,.85,.25,1)'}) };
+  box.addEventListener('touchstart', e => {
+    if (T?.on) back(); T = null;
+    if (e.touches.length !== 1 || !detIt || CFM) return;
+    const p = e.touches[0], top = box.scrollTop <= 0; T = {x:p.clientX, y:p.clientY, base:top ? p.clientY : null, top, on:false, v:0, h:[]};
+  }, {passive:true});
+  box.addEventListener('touchmove', e => {
+    if (!T) return; if (e.touches.length !== 1 || !detIt){ if (T.on) back(); T = null; return }
+    const p = e.touches[0], dx = Math.abs(p.clientX - T.x), dy = p.clientY - T.y;
+    if (!T.on){
+      if (!T.dir && Math.max(dx, Math.abs(dy)) > 6){ if (dx > Math.abs(dy)) return T = null; T.dir = 1 }      // seitlich: Zurückwischen oder Besetzung schieben
+      if (box.scrollTop > 0){ T.base = null; T.top = false; return }
+      if (T.base === null || p.clientY < T.base) T.base = p.clientY;
+      const d = p.clientY - T.base; if (d <= 0) return;
+      if (e.cancelable) e.preventDefault();
+      if (d < 8 || !T.dir) return;
+      T.on = true; T.base = p.clientY; zoomA?.stop(); box.style.transition = 'none';
+    }
+    if (e.cancelable) e.preventDefault();
+    T.v = Math.max(0, p.clientY - T.base); T.h.push([e.timeStamp, T.v]); while (T.h.length > 2 && e.timeStamp - T.h[0][0] > 100) T.h.shift();
+    box.style.transform = `translateY(${T.v}px)`;
+  }, {passive:false});
+  const end = e => {
+    const t = T; T = null; if (!t?.on) return;
+    const [a, b] = [t.h[0], t.h.at(-1)], v = b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
+    if (e.type === 'touchend' && detIt && (t.v > (t.top ? 90 : 110) || (t.top && t.v > 40 && v > .5))){ dragReset(); closeDetail(t.v) } else back();
+  };
+  box.addEventListener('touchend', end); box.addEventListener('touchcancel', end);
 }
 /* Am PC: Besetzung und Reihe mit gedrückter Maus ziehen (mit dem Finger geht das von selbst) */
 {
@@ -3722,7 +3887,7 @@ async function flyWindow(it, update){
   if (!K){ closeDetail(); return update() }
   if (GAL){ galGo(GAL, 0, false); GAL = null }
   if (TV){ const t = TV; TV = null; t.b.replaceChildren(); t.w.remove(); t.hero.classList.remove('play', 'show') }      // Trailer und Ton aus, oben steht wieder das Poster
-  detIt = null; detRate = null;
+  detIt = null; detRate = null; detPop();
   b.style.height = r.height + 'px';
   const mark = homeMark(b, b.scrollTop + r.height * .36);
   d.classList.add('wgo');
@@ -3780,7 +3945,7 @@ const tabCount = k => Object.entries(S.r).filter(([id, r]) => (k === 'all' ? WAT
 let listK = '', listSort = '';
 const kindOk = it => !listK || (it.k === 'tv' ? 'tv' : 'movie') === listK;
 const LSORT = {'':'Zuletzt hinzugefügt', new:'Neueste zuerst', old:'Älteste zuerst'};
-const listIds = (tab, q) => Object.entries(S.r).filter(([,r]) => tab === 'later' ? r.s === 'later' : tab === 'all' ? WATCH(r.s) : ratingOf(r) === tab).sort((a,b) => b[1].at - a[1].at).map(([id]) => item(id)).filter(Boolean)
+const listIds = (tab, q) => Object.entries(S.r).filter(([,r]) => tab === 'later' ? r.s === 'later' : tab === 'all' ? WATCH(r.s) : ratingOf(r) === tab).sort((a,b) => (b[1].o || b[1].at) - (a[1].o || a[1].at)).map(([id]) => item(id)).filter(Boolean)
   .filter(it => !q || norm(it.t).includes(q) || norm(it.o).includes(q) || (it.f && norm(frName(it)).includes(q)));
 const tileHTML = (it, badge) => { const s = st(it.id); return `<div class="gi" data-id="${esc(it.id)}">${posterSlot(it,'gimg')}${badge && NUM[s] ? `<i class="gs s-${s}">${RB(s)}</i>` : ''}</div>` };
 const PLUS_TILE = `<button class="gi gplus" data-rate-more aria-label="Filme bewerten"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`;
@@ -4007,7 +4172,7 @@ function pickSearch(q, later, kindOk, sel){
   const html = more => { const all = [...loc, ...(more || [])];
     return (all.length ? `<div class="fgrid">${all.map(pickTile).join('')}</div>` : '') + (more === null ? '<p class="hint">Suche weitere …</p>' : !all.length ? '<p class="hint">Nichts gefunden.</p>' : '') };
   if (q.length < 2) return html([]);
-  const tm = S.key ? tmdb('/search/multi', {query:q, include_adult:false}).then(j => (j.results || []).map(x => fromTmdb(x)).filter(x => x?.poster).slice(0, 12).map(x => { const y = knownTwin(x) || x; if (!item(y.id)) POOL.set(y.id, y); return y })).catch(() => []) : Promise.resolve([]);
+  const tm = S.key ? tmdbTitles(q).then(j => j.titles.filter(x => x.poster).slice(0, 12).map(x => { const y = knownTwin(x) || x; if (!item(y.id)) POOL.set(y.id, y); return y })).catch(() => []) : Promise.resolve([]);
   Promise.all([tm, Promise.race([smartRemote(q).catch(() => []), new Promise(r => setTimeout(() => r([]), 6000))])]).then(r => {
     const out = []; for (const i of r.flat()) if (kindOk(i) && !sel.includes(i.id) && ![...loc, ...out].some(x => x.id === i.id || sameFilm(x, i))) out.push(i);
     later(html(out.slice(0, 15)));
