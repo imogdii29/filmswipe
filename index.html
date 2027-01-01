@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FilmSwipe">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=53">
-<link rel="icon" type="image/png" href="icons/favicon.png?v=53">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=54">
+<link rel="icon" type="image/png" href="icons/favicon.png?v=54">
 <meta http-equiv="Cache-Control" content="no-cache">
 <title>FilmSwipe</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,11 +20,11 @@
 <link rel="preconnect" href="https://upload.wikimedia.org">
 <link rel="preconnect" href="https://image.tmdb.org">
 <link rel="dns-prefetch" href="https://static.tvmaze.com">
-<link rel="stylesheet" href="style.css?v=53">
+<link rel="stylesheet" href="style.css?v=54">
 </head>
 <body>
 <div id="splash" class="splash" aria-hidden="true"></div>
-<script src="splash.js?v=53"></script>
+<script src="splash.js?v=54"></script>
 <div id="app">
   <main id="views">
     <!-- Filme bewerten (Unterseite vom Profil) -->
@@ -56,13 +56,13 @@
 
     <!-- Suche -->
     <section id="v-suche" class="view home">
-      <header class="top"><div class="brand">Suchen</div></header>
+      <div class="saal" aria-hidden="true"><i class="s-wand"></i><i class="s-vor"></i><i class="s-birn"></i><i class="s-lein"><b class="dk dk1"></b><b class="dk dk2"></b><b class="dk dk3"></b><b class="dk dk4"></b><b class="dk dk5"></b><b class="dk dk6"></b></i><i class="s-sitz"></i></div>
+      <header class="top"><div class="brand">Worauf hast du Bock?</div></header>
       <div class="srow"><div class="sbox">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="q" type="search" enterkeyhint="search" placeholder="Film oder Serie suchen …" autocomplete="off">
+        <input id="q" type="search" enterkeyhint="search" placeholder="Film oder Serie suchen" autocomplete="off">
         <button id="fbtn" class="fbtn" aria-label="Filter"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><b></b></button>
       </div><button id="qx" class="qx" type="button">Abbrechen</button></div>
-      <div id="gbar" class="gbar" aria-label="Genres"></div>
       <div id="fchips" class="fchips"></div>
       <div id="results" class="results"></div>
     </section>
@@ -191,7 +191,7 @@
 <script>
 /* App-Dateien der Reihe nach starten – erst, wenn die Start-Animation komplett bei der Grafikkarte liegt (splash.js: fsCalm) */
 {
-  const files = ['config.js?v=53', 'catalog.js?v=53', 'data/pool.js?v=53', 'app.js?v=53'];
+  const files = ['config.js?v=54', 'catalog.js?v=54', 'data/pool.js?v=54', 'app.js?v=54'];
   if (window.fsCalm) files.forEach(f => { const l = document.createElement('link'); l.rel = 'preload'; l.as = 'script'; l.href = f; document.head.append(l) });
   Promise.resolve(window.fsCalm).then(() => files.forEach((f, i) => {
     const s = document.createElement('script'); s.src = f; s.async = false;

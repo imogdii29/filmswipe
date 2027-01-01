@@ -2450,18 +2450,14 @@ const GCOL = {Action:'#ff6b3d',Abenteuer:'#f2a541',Animation:'#ffd23f','Komödie
 const gCol = g => GCOL[g] || `hsl(${hue(g)} 70% 65%)`;
 const gTag = g => `<span class="tag gt" style="--gc:${gCol(g)}">${esc(g)}</span>`;
 const GENRES = ['Action','Abenteuer','Animation','Komödie','Krimi','Drama','Thriller','Horror','Sci-Fi','Fantasy','Superhelden','Romantik','Familie','Mystery','Krieg','Western','Musical','Doku'];
-const YEARS = [['neu','Neu'],['2020','2020er'],['2010','2010er'],['2000','2000er'],['1990','90er'],['1980','80er'],['alt','Älter']];
-const F = {k:'', g:[], yr:'', actor:'', dir:'', sort:'pop'};
-const fCount = () => (F.k?1:0) + F.g.length + (F.yr?1:0) + (F.actor?1:0) + (F.dir?1:0) + (F.sort!=='pop'?1:0);
+const F = {k:'', g:[], actor:'', dir:'', sort:'pop'};
+const fCount = () => (F.k?1:0) + F.g.length + (F.actor?1:0) + (F.dir?1:0) + (F.sort!=='pop'?1:0);
 const fActive = () => fCount() > 0;
-const yrOk = y => { if (!F.yr) return true; if (!y) return false; const now = new Date().getFullYear();
-  if (F.yr === 'neu') return y >= now - 1; if (F.yr === 'alt') return y < 1980; return y >= +F.yr && y < +F.yr + 10 };
-const fMatch = (it, gx) => it && (!F.k || it.k === F.k) && F.g.every(g => (gx || it.g || []).includes(g)) && yrOk(it.y) && !(it.y > new Date().getFullYear());
+const fMatch = (it, gx) => it && (!F.k || it.k === F.k) && F.g.every(g => (gx || it.g || []).includes(g)) && !(it.y > new Date().getFullYear());
 function renderFChips(){
   const c = [];
   if (F.k) c.push(['k', F.k === 'tv' ? 'Serien' : 'Filme']);
   F.g.forEach(g => c.push(['g:'+g, g]));
-  if (F.yr) c.push(['yr', YEARS.find(y => y[0] === F.yr)[1]]);
   if (F.actor) c.push(['actor', 'Mit ' + F.actor]);
   if (F.dir) c.push(['dir', 'Regie: ' + F.dir]);
   if (F.sort !== 'pop') c.push(['sort', 'Neueste zuerst']);
@@ -2476,32 +2472,49 @@ $('#fchips').onclick = e => {
   renderFChips(); search($('#q').value);
 };
 $('#fbtn').onclick = () => {
-  const T = {...F, g:[...F.g]};
+  const T = {...F, g:[...F.g], mix:[...MIX]};
   const seg = (name, opts, val) => `<div class="fseg" data-f="${name}">${opts.map(([v,l]) => `<button data-v="${v}" class="${val===v?'on':''}">${l}</button>`).join('')}</div>`;
-  const draw = () => `<h3>Filter</h3>
-    <h5>Was?</h5>${seg('k', [['','Alles'],['movie','Filme'],['tv','Serien']], T.k)}
-    <h5>Genre</h5><div class="fgen">${GENRES.map(g => `<button data-g="${g}" class="${T.g.includes(g)?'on':''}">${g}</button>`).join('')}</div>
-    <h5>Erschienen</h5><div class="fgen" data-f="yr">${YEARS.map(([v,l]) => `<button data-v="${v}" class="${T.yr===v?'on':''}">${l}</button>`).join('')}</div>
-    <h5>Schauspieler:in</h5><input class="fin" id="fact" placeholder="z. B. Leonardo DiCaprio" value="${esc(T.actor)}" autocomplete="off" autocorrect="off" spellcheck="false"><div class="fsug" data-for="fact"></div>
-    <h5>Regie</h5><input class="fin" id="fdir" placeholder="z. B. Christopher Nolan" value="${esc(T.dir)}" autocomplete="off" autocorrect="off" spellcheck="false"><div class="fsug" data-for="fdir"></div>
-    <h5>Sortieren</h5>${seg('sort', [['pop','Beliebteste'],['new','Neueste']], T.sort)}
-    <div class="dlgb"><button class="btn ghost" id="freset">Zurücksetzen</button><button class="btn" id="fok">Anzeigen</button></div>`;
+  const inp = (id, ph, v) => `<label><input class="fin" id="${id}" placeholder="${ph}" value="${esc(v)}" autocomplete="off" autocorrect="off" spellcheck="false"></label>`;
+  const G1 = ['Komödie', 'Action', 'Thriller', 'Horror', 'Drama', 'Sci-Fi', 'Romantik'], GA = [...G1, ...GENRES.filter(g => !G1.includes(g))];      // die ersten sieben stehen sofort da, der Rest hinter „Mehr“
+  const draw = () => `<div class="fl"><div class="flh"><h3>Filter</h3><button id="freset">Zurücksetzen</button></div>
+    <div class="fl2">${seg('k', [['','Alles'],['movie','Filme'],['tv','Serien']], T.k)}${seg('sort', [['pop','Beliebt'],['new','Neu']], T.sort)}</div>
+    <label class="flw"><b>Wie …</b><span id="fwm"></span><input id="fwie" type="search" enterkeyhint="done" autocomplete="off" autocorrect="off" spellcheck="false"></label><div class="fsug wie" data-for="fwie"></div>
+    <div class="flg${T.g.some(g => !G1.includes(g)) ? ' all' : ''}">${GA.map((g, i) => `<button data-g="${g}" class="fchip gch${i > 6 ? ' mo' : ''}${T.g.includes(g) ? ' on' : ''}" style="--gc:${gCol(g)}">${g}</button>`).join('')}<button id="fmore"><span>Mehr</span><span>Weniger</span></button></div>
+    <div class="fl2 fli">${inp('fact', 'Schauspieler:in', T.actor)}${inp('fdir', 'Regie', T.dir)}</div><div class="fsug" data-for="fact"></div><div class="fsug" data-for="fdir"></div>
+    <button class="btn" id="fok">Anzeigen</button></div>`;
   openSheet(draw());
   const sc = $('#sheetc'); let sgT = 0, sgN = 0;
+  const take = () => { const {mix, ...f} = T; f.actor = $('#fact').value.trim(); f.dir = $('#fdir').value.trim(); const neu = mix.join() !== MIX.join(); Object.assign(F, f); MIX.splice(0, MIX.length, ...mix); closeSheet(); renderFChips(); return neu };
+  /* Wie …: nur tippen, Treffer kommen klein darunter. Filme, oder Serien, wenn oben „Serien“ an ist */
+  const wKind = () => T.k === 'tv' ? 'tv' : 'movie';
+  const wDraw = () => {
+    T.mix = T.mix.filter(id => item(id) && (item(id).k === 'tv' ? 'tv' : 'movie') === wKind());
+    $('#fwm').innerHTML = T.mix.map(id => `<button data-wx="${esc(id)}" aria-label="${esc(item(id).t)} entfernen">${posterSlot(item(id), 'gimg')}<i>${XS}</i></button>`).join(''); fillPosters($('#fwm'));
+    $('#fwie').placeholder = T.mix.length ? 'Noch einer?' : wKind() === 'tv' ? 'Serie suchen' : 'Film suchen';
+  };
+  const wSug = l => { const b = sc.querySelector('.fsug.wie'); if (!b) return; b.innerHTML = l.map(it => `<button data-wie="${esc(it.id)}">${posterSlot(it, 'gimg')}<span>${esc(it.t)}<small>${esc(it.y || '')}</small></span></button>`).join(''); b.scrollLeft = 0; fillPosters(b) };
+  wDraw();
   const sug = (id, l) => { const b = sc.querySelector(`.fsug[data-for="${id}"]`); if (b) b.innerHTML = l.map(p => `<button data-sug="${esc(p.n)}">${p.img ? `<img src="${esc(p.img)}" alt="" referrerpolicy="no-referrer">` : ''}${esc(p.n)}</button>`).join('') };
-  sc.oninput = e => { const {id, value} = e.target; if (id !== 'fact' && id !== 'fdir') return; clearTimeout(sgT); const n = ++sgN;
+  sc.oninput = e => { const {id, value} = e.target; if (!['fwie', 'fact', 'fdir'].includes(id)) return; clearTimeout(sgT); const n = ++sgN;
+    if (id === 'fwie'){
+      if (norm(value).length < 2) return wSug([]);
+      sgT = setTimeout(() => wieFind(value.trim(), wKind(), T.mix, l => { if (n === sgN) wSug(l) }), 200); return;
+    }
     if (value.trim().length < 3) return sug(id, []);
     sgT = setTimeout(() => findPeople(value.trim(), id === 'fdir').then(l => { if (n === sgN) sug(id, l.filter(p => p.pop > .3).slice(0, 4)) }).catch(() => {}), 280) };
   sc.onclick = e => {
     const sb = e.target.closest('[data-sug]'); if (sb){ const w = sb.parentNode; sgN++; $('#' + w.dataset.for).value = sb.dataset.sug; w.innerHTML = ''; return }
+    const wi = e.target.closest('[data-wie]'); if (wi){ sgN++; buzz(6); T.mix.push(wi.dataset.wie); $('#fwie').value = ''; wSug([]); wDraw(); return $('#fwie').focus() }
+    const wx = e.target.closest('[data-wx]'); if (wx){ e.preventDefault(); T.mix = T.mix.filter(x => x !== wx.dataset.wx); return wDraw() }
     const g = e.target.closest('[data-g]');
     if (g){ const i = T.g.indexOf(g.dataset.g); i < 0 ? T.g.push(g.dataset.g) : T.g.splice(i,1); g.classList.toggle('on'); return }
     const v = e.target.closest('[data-v]');
-    if (v){ const f = v.parentNode.dataset.f; T[f] = (f === 'yr' && T.yr === v.dataset.v) ? '' : v.dataset.v; v.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === v && T[f] === x.dataset.v)); return }
-    if (e.target.closest('#freset')){ Object.assign(T, {k:'', g:[], yr:'', actor:'', dir:'', sort:'pop'}); sc.innerHTML = draw(); return }
+    if (v){ const f = v.parentNode.dataset.f; T[f] = v.dataset.v; v.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === v)); if (f === 'k'){ sgN++; $('#fwie').value = ''; wSug([]); wDraw() } return }
+    if (e.target.closest('#freset')){ Object.assign(T, {k:'', g:[], actor:'', dir:'', sort:'pop'}); T.mix = []; sc.innerHTML = draw(); wDraw(); return }
+    if (e.target.closest('#fmore')) return void sc.querySelector('.flg').classList.toggle('all');
     if (e.target.closest('#fok')){
-      T.actor = $('#fact').value.trim(); T.dir = $('#fdir').value.trim();
-      Object.assign(F, T); closeSheet(); renderFChips(); search($('#q').value);
+      const neu = take(); if (!MIX.length || F.actor || F.dir) mixOn = false;      // nach einer Person suchen geht vor
+      if (MIX.length && (neu || !mixOn) && !F.actor && !F.dir) mixGo(); else search($('#q').value);
     }
   };
 };
@@ -2760,12 +2773,6 @@ async function kwSearch(tok, term, label){
 $('#results').addEventListener('click', e => { const b = e.target.closest('[data-kw]'); if (!b) return; e.stopPropagation(); kwSearch(++qTok, b.dataset.kw) }, true);
 $('#results').addEventListener('click', e => { const b = e.target.closest('[data-fyt]'); if (!b) return; e.stopPropagation(); location.hash = '#fuerdich'; setTimeout(() => fySetGenres([...FYG.filter(isPv), b.dataset.fyt]), 300) }, true);
 const meantHTML = t => `<button class="meant" data-q="${esc(t)}">Meintest du <b>„${esc(t)}“</b>?</button>`;
-/* Genre-Zeile unter dem Suchfeld: seitlich scrollen, antippen = suchen, nochmal antippen = wieder aus */
-$('#gbar').innerHTML = GENRES.map(g => `<button class="fchip gch" data-q="${esc(g)}" style="--gc:${gCol(g)}">${esc(g)}</button>`).join('');
-const gbarMark = q => $$('#gbar button').forEach(b => b.classList.toggle('on', norm(b.dataset.q) === norm(q)));
-$('#gbar').onclick = e => { const b = e.target.closest('[data-q]'); if (!b) return; const q = b.classList.contains('on') ? '' : b.dataset.q;
-  if (q) qSave({q}); else sOpen = false;
-  $('#q').value = q; search(q); $('#results').scrollTop = 0; if (q) b.scrollIntoView({inline:'center', block:'nearest', behavior:'smooth'}) };
 $('#results').addEventListener('click', e => { const m = e.target.closest('[data-q]'); if (!m) return; e.stopPropagation(); qSave({q:m.dataset.q}); $('#q').value = m.dataset.q; $('#q').blur(); search(m.dataset.q) }, true);
 /* TMDB versteht keine Tippfehler. Findet es nichts Bekanntes, das so heißt, holt Wikipedia die richtige Schreibweise und wir fragen damit nochmal. fix = richtig geschriebener Titel */
 async function tmdbTitles(q){
@@ -2789,13 +2796,14 @@ async function alike(it){
   const l = list.map(x => knownTwin(x) || x); l.forEach(x => { if (!item(x.id)) POOL.set(x.id, x) }); return l;
 }
 $('#results').addEventListener('click', e => { const b = e.target.closest('[data-pall]'); if (!b) return; e.stopPropagation();
-  Object.assign(F, {k:'', g:[], yr:'', actor:'', dir:'', sort:'pop', [b.dataset.pall]:b.dataset.pn}); $('#q').value = ''; $('#q').blur(); renderFChips(); search('') }, true);
+  Object.assign(F, {k:'', g:[], actor:'', dir:'', sort:'pop', [b.dataset.pall]:b.dataset.pn}); $('#q').value = ''; $('#q').blur(); renderFChips(); search('') }, true);
 const QSTOP = new Set('der die das den dem ein eine einen von vom mit wo und in im am an auf the of and film filme serie serien'.split(' '));
 let resSig = ''; const rateSig = () => Object.values(S.r).reduce((m, r) => Math.max(m, r.at || 0), 0) + '|' + Object.keys(S.r).length + '|' + Object.values(S.likes || {}).reduce((m, t) => m + t, 0);      // ändert sich bei jeder Bewertung
 async function search(q){
   resSig = rateSig();
   const tok = ++qTok, box = $('#results'), nq = norm(q);
-  gbarMark(q); searchMode();
+  searchMode();
+  if (mixOn && !nq) return mixDraw();
   if (fActive()) return filterSearch(q);
   if (!nq){ renderSearchHome(); return }
   const SG = !genreQuery(nq) && S.key ? SUBG.find(([l, en]) => norm(l) === nq || norm(en) === nq || (nq.length >= 6 && editDist(nq, norm(l), 2) <= 2)) : null;
@@ -2862,21 +2870,131 @@ async function search(q){
   await Promise.all([pa, pb]);
 }
 /* ---- Suche: Startansicht in der Mitte; erst beim Antippen des Feldes rutscht es hoch und die letzten Suchen kommen ---- */
+/* Die bunten Formen auf der Leinwand schweben langsam herum und prallen am Rand, am Titel, am Suchfeld und aneinander ab.
+   Der ganze Weg wird einmal ausgerechnet (80 Sekunden, danach läuft er rückwärts) und von der Grafikkarte abgespielt: kostet beim Zuschauen nichts.
+   Läuft nur, solange man die Leinwand sieht */
+let dekoA = [], dekoK = '';
+function dekoRun(){
+  const v = $('#v-suche'), on = v.classList.contains('home') && v.offsetWidth > 0, L = v.querySelector('.s-lein'), E = [...L.children];
+  if (!on) return dekoA.forEach(a => a.pause());
+  const W = L.clientWidth, H = L.clientHeight, o = L.getBoundingClientRect(), rg = document.createRange(); rg.selectNodeContents(v.querySelector('.brand'));
+  const box = (r, p) => [r.left - o.left - p, r.top - o.top - p, r.right - o.left + p + 4, r.bottom - o.top + p + 4], B = [box(rg.getBoundingClientRect(), 3), box(v.querySelector('.sbox').getBoundingClientRect(), 2)];
+  const key = [W, H, ...B.flat()].map(Math.round).join(); if (key === dekoK) return dekoA.forEach(a => a.play());
+  dekoK = key; dekoA.forEach(a => a.cancel()); dekoA = [];
+  const SP = [[.03, .05, 13, 9], [.9, .06, -11, 12], [.72, .04, 12, -8], [.04, .97, 15, -7], [.2, .97, -12, -9], [.9, .96, -16, -8]], T = 80, DT = 1 / 50;
+  const P = E.map((e, i) => { const w = e.offsetWidth, h = e.offsetHeight, [fx, fy, vx, vy] = SP[i % SP.length]; return {w, h, x:fx * (W - w), y:fy * (H - h), vx, vy, a:0, va:i % 2 ? 5 : -5, K:[]} });
+  const hit = (p, [l, t, r, b]) => { const ox = Math.min(p.x + p.w - l, r - p.x), oy = Math.min(p.y + p.h - t, b - p.y); return ox > 0 && oy > 0 ? ox < oy ? 'x' : 'y' : '' };
+  for (const p of P) for (const q of B) if (hit(p, q)){ if (p.y + p.h / 2 < (q[1] + q[3]) / 2) p.y = Math.max(0, q[1] - p.h - .5); else p.y = Math.min(H - p.h, q[3] + .5) }      // Start nie hinter Titel oder Suchfeld
+  const note = (p, t) => p.K.push({offset:t / T, transform:`translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) rotate(${p.a.toFixed(1)}deg)`});
+  P.forEach(p => note(p, 0));
+  for (let n = 1, N = T / DT; n <= N; n++){
+    const turn = new Set();
+    for (const p of P){
+      p.x += p.vx * DT; p.y += p.vy * DT; p.a += p.va * DT;
+      if ((p.x <= 0 && p.vx < 0) || (p.x + p.w >= W && p.vx > 0)){ p.vx *= -1; p.va *= -1; turn.add(p) }
+      if ((p.y <= 0 && p.vy < 0) || (p.y + p.h >= H && p.vy > 0)){ p.vy *= -1; p.va *= -1; turn.add(p) }
+      if (Math.abs(p.a) > 12 && p.a * p.va > 0){ p.va *= -1; turn.add(p) }
+      for (const q of B){ const d = hit(p, q); if (!d) continue;
+        if (d === 'x' ? (p.x + p.w / 2 - (q[0] + q[2]) / 2) * p.vx < 0 : (p.y + p.h / 2 - (q[1] + q[3]) / 2) * p.vy < 0){ p['v' + d] *= -1; p.va *= -1; turn.add(p) } }
+    }
+    for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++){ const p = P[i], q = P[j], d = hit(p, [q.x, q.y, q.x + q.w, q.y + q.h]); if (!d) continue;
+      const k = 'v' + d, s = d === 'x' ? q.x + q.w / 2 - p.x - p.w / 2 : q.y + q.h / 2 - p.y - p.h / 2; if ((p[k] - q[k]) * s <= 0) continue;      // kommen sich näher → tauschen ihr Tempo
+      [p[k], q[k]] = [q[k], p[k]]; turn.add(p).add(q) }
+    if (n === N) P.forEach(p => note(p, T)); else turn.forEach(p => note(p, n * DT));
+  }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  dekoA = E.map((e, i) => { const a = e.animate(P[i].K, {duration:T * 1000, iterations:Infinity, direction:'alternate', easing:'linear'}); if (still) a.pause(); return a });
+}
 let sOpen = false;
 function searchMode(){
-  const v = $('#v-suche'), home = !sOpen && !$('#q').value.trim() && !fActive();
-  if (home === v.classList.contains('home')) return;
-  const parts = ['.srow', '#gbar'].map(s => v.querySelector(s)), y0 = parts.map(p => p.getBoundingClientRect().top);
-  v.classList.toggle('home', home);
+  const v = $('#v-suche'), home = !sOpen && !mixOn && !$('#q').value.trim() && !fActive();
+  if (home === v.classList.contains('home')) return dekoRun();
+  const parts = ['.srow'].map(s => v.querySelector(s)), y0 = parts.map(p => p.getBoundingClientRect().top);
+  v.classList.toggle('home', home); dekoRun();
   if (cur !== 'suche' || !v.offsetHeight) return;
   parts.forEach((p, n) => { p.getAnimations().forEach(a => a.cancel()); const d = y0[n] - p.getBoundingClientRect().top; if (d) p.animate([{transform:`translateY(${d}px)`}, {transform:'none'}], {duration:360, easing:'cubic-bezier(.2,.85,.25,1)'}) });
   (home ? v.querySelector('.top') : $('#results')).animate([{opacity:0}, {opacity:1}], {duration:300, delay:80, fill:'backwards'});
 }
-$('#q').addEventListener('focus', () => { if (sOpen) return; sOpen = true; searchMode(); if (!$('#q').value.trim() && !fActive()) renderSearchHome() });
+$('#q').addEventListener('focus', () => { if (sOpen) return; sOpen = true; searchMode(); if (!$('#q').value.trim() && !fActive() && !mixOn) renderSearchHome() });
 $('#q').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const q = $('#q').value.trim(); if (q) qSave({q}); clearTimeout(qTimer); search(q); $('#q').blur() });
-$('#qx').onclick = () => { sOpen = false; clearTimeout(qTimer); $('#q').value = ''; $('#q').blur(); Object.assign(F, {k:'', g:[], yr:'', actor:'', dir:'', sort:'pop'}); renderFChips(); search('') };
+$('#qx').onclick = () => { sOpen = mixOn = false; MIX.length = 0; clearTimeout(qTimer); $('#q').value = ''; $('#q').blur(); Object.assign(F, {k:'', g:[], actor:'', dir:'', sort:'pop'}); renderFChips(); search('') };
 /* iPhone schiebt beim Öffnen der Tastatur manchmal die ganze Seite hoch – zurücksetzen, das Feld steht ja schon oben */
 window.visualViewport?.addEventListener('resize', () => { if (cur === 'suche' && document.activeElement === $('#q')) window.scrollTo(0, 0) });
+/* ---------- „Wie …“ (Filter) ----------
+   Man tippt Filme ein, und daraus kommen passende. Gezählt wird, was TMDB zu jedem einzelnen empfiehlt (mehrfach empfohlen = passt zu allen),
+   dazu gemeinsame Stichwörter („high school“, „buddy cop“) und Genres. Was man schon bewertet hat, bleibt draußen */
+let mixOn = false, mixTok = 0, mixRes = null; const MIX = [], MIXMEM = new Map();
+const mixName = l => { const n = l.map(x => x.t); return n.length < 3 ? n.join(' und ') : n.slice(0, 2).join(', ') + (n.length === 3 ? ' und ' + n[2] : ` und ${n.length - 2} mehr`) };
+/* Vorschläge fürs Feld „Wie …“: erst was schon auf dem Gerät ist, dann TMDB (auch vertippt) */
+async function wieFind(q, k, sel, show){
+  const nq = norm(q), qw = nq.split(' ').filter(w => w.length >= 2), ok = it => it && (it.k === 'tv' ? 'tv' : 'movie') === k && !sel.includes(it.id);
+  const pool = new Map([...CATALOG, ...Object.keys(S.items).map(item), ...POOL.values()].filter(ok).map(i => [i.id, i]));
+  const one = l => l.filter((x, i) => l.findIndex(y => y.id === x.id || sameFilm(y, x)) === i).slice(0, 6);
+  const loc = one([...pool.values()].map(it => [matchScore(it, nq, qw), it]).filter(x => x[0] >= 41 && x[0] !== 45).sort((a, b) => b[0] - a[0] || (b[1].pop ?? 120) - (a[1].pop ?? 120)).slice(0, 12).map(x => x[1]));
+  show(loc); if (!S.key) return;
+  try{
+    const l = (await tmdbTitles(q)).titles.filter(x => x.poster && (x.votes >= 80 || norm(x.t) === nq)).map(x => knownTwin(x) || x).filter(ok); l.forEach(x => { if (!item(x.id)) POOL.set(x.id, x) });
+    show(one([...loc.filter(x => matchScore(x, nq, qw) >= 65), ...l, ...loc]));
+  }catch{}
+}
+async function mixSeed(it){
+  if (MIXMEM.has(it.id)) return MIXMEM.get(it.id);
+  const id = await tmdbId(it); if (!id) return null;
+  const k = it.k === 'tv' ? 'tv' : 'movie', [j, p2] = await Promise.all([tmdb(`/${k}/${id}`, {append_to_response:'keywords,recommendations,similar'}), tmdb(`/${k}/${id}/recommendations`, {page:2}).catch(() => null)]);
+  const conv = l => (l || []).map(x => fromTmdb(x, k)).filter(x => x?.poster);
+  const d = {it, k, id, set:j.belongs_to_collection?.id || id, y:it.y, g:new Set((j.genres || []).flatMap(g => TMDB_GENRES[g.id] || [])), gid:(j.genres || []).map(g => g.id), kw:j.keywords?.keywords || j.keywords?.results || [], rec:conv([...(j.recommendations?.results || []), ...(p2?.results || [])]), sim:conv(j.similar?.results)};
+  MIXMEM.set(it.id, d); return d;
+}
+async function mixFind(ids){
+  const seeds = (await Promise.all(ids.map(item).filter(Boolean).map(x => mixSeed(x).catch(() => null)))).filter(Boolean); if (!seeds.length) throw new Error('TMDB');
+  /* Teile derselben Reihe (21 und 22 Jump Street) sind zusammen EINE Stimme, sonst gehen die anderen unter */
+  const size = {}; seeds.forEach(d => size[d.set] = (size[d.set] || 0) + 1); seeds.forEach(d => d.w = 1 / size[d.set]);
+  const n = Object.keys(size).length, C = new Map(), own = new Set(seeds.map(d => `tmdb:${d.k}:${d.id}`));
+  const add = (x, v, d) => { if (own.has(x.id)) return; const e = C.get(x.id) || C.set(x.id, {x, v:0, by:new Set()}).get(x.id); e.v += v; if (d) e.by.add(d.set), (e.its ||= []).push(d.it) };
+  for (const d of seeds){ d.rec.forEach((x, i) => add(x, 1.7 * d.w * (1 - i / 60), d)); d.sim.forEach((x, i) => add(x, .45 * d.w * (1 - i / 30))) }
+  /* gemeinsame Stichwörter, je Art (Film/Serie) */
+  await Promise.all(['movie', 'tv'].map(async k => {
+    const l = seeds.filter(d => d.k === k); if (!l.length) return;
+    const cnt = new Map(), gc = new Map(); l.forEach(d => { d.kw.forEach(w => cnt.set(w.id, (cnt.get(w.id) || 0) + 1)); d.gid.forEach(g => gc.set(g, (gc.get(g) || 0) + 1)) });
+    const both = [...cnt].filter(x => x[1] > 1).sort((a, b) => b[1] - a[1]).map(x => x[0]), kws = (l.length > 1 && both.length ? both : l.flatMap(d => d.kw.slice(0, 5).map(w => w.id))).slice(0, 8), gs = [...gc].filter(x => x[1] === l.length).map(x => x[0]).slice(0, 2);
+    if (!kws.length) return;
+    const ps = await Promise.all([1, 2].map(page => tmdb('/discover/' + k, {with_keywords:kws.join('|'), ...(gs.length ? {with_genres:gs.join(',')} : {}), 'vote_count.gte':150, sort_by:'vote_count.desc', page}).catch(() => null)));
+    ps.flatMap(p => p?.results || []).map(x => fromTmdb(x, k)).filter(x => x?.poster).forEach((x, i) => add(x, .9 * (1 - i / 80)));
+  }));
+  const w = new Map(); seeds.forEach(d => d.g.forEach(g => w.set(g, (w.get(g) || 0) + d.w / n)));
+  const must = [...w].filter(x => x[1] > .99).map(x => x[0]), ys = seeds.map(d => d.y).filter(Boolean), y0 = ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : 0, now = new Date().getFullYear();
+  const out = [...C.values()].filter(({x}) => x.votes >= 40 && x.y && x.y <= now).map(e => {
+    const {x, by} = e, g = x.g || []; let v = e.v / Math.sqrt(n) + .8 * (by.size - 1);
+    const gw = [1, .7, .5, .35, .3];                       // das erste Genre sagt am meisten: Pulp Fiction ist zuerst Thriller und nur nebenbei Komödie
+    v += g.length ? 2.4 * g.reduce((a, q, i) => a + (w.get(q) || -.5) * (gw[i] || .2), 0) / g.reduce((a, q, i) => a + (gw[i] || .2), 0) : -1;
+    v -= 1.1 * must.filter(q => !g.includes(q)).length / Math.max(1, must.length);
+    for (const q of ['Animation', 'Doku', 'Horror', 'Familie']) if (g.includes(q) && !w.has(q)) v -= 1.3;      // ganz andere Ecke
+    v += (x.va - 6.3) * .35 + Math.min(1, Math.log10(x.votes) / 4) * .7; if (y0) v -= Math.min(1, Math.abs(x.y - y0) / 35);
+    return {x, v, by:e.its || []};
+  }).sort((a, b) => b.v - a.v).slice(0, 70);
+  const seen = new Set(), list = out.map(o => ({it:knownTwin(o.x) || o.x, by:o.by})).filter(o => !seen.has(o.it.id) && seen.add(o.it.id) && !ids.includes(o.it.id));
+  list.forEach(o => { if (!item(o.it.id)) POOL.set(o.it.id, o.it) });
+  return list;
+}
+const mixFree = o => { const r = st(o.it.id); return !isWatched(o.it.id) && r !== 'dismissed' };
+async function mixGo(){
+  if (!MIX.length) return; mixOn = true; mixRes = null; const t = ++mixTok; $('#q').value = ''; $('#q').blur(); qTok++;
+  searchMode(); mixDraw(); $('#results').scrollTop = 0;
+  try{ const l = S.key ? await mixFind([...MIX]) : []; if (t === mixTok) mixRes = l }catch{ if (t === mixTok) mixRes = 'x' }
+  if (t === mixTok && mixOn && !$('#q').value.trim()) mixDraw();
+}
+function mixDraw(){
+  const box = $('#results'), sel = MIX.map(item).filter(Boolean), l = Array.isArray(mixRes) ? mixRes.filter(o => mixFree(o) && fMatch(o.it)) : null; if (l && F.sort === 'new') l.sort((a, b) => (b.it.y || 0) - (a.it.y || 0)); l?.splice(36);
+  const why = o => o.by.length ? 'wie ' + o.by.slice(0, 2).map(x => x.t).join(' & ') : (o.it.g || []).slice(0, 2).join(', ');
+  box.innerHTML = `<div class="mixtop"><div class="mixr">${sel.map(it => `<div class="mixp" data-mixedit>${posterSlot(it, 'gimg')}</div>`).join('')}<button class="mixadd" data-mixedit aria-label="Auswahl ändern">${PLUS}</button></div></div>`
+    + (l ? l.length ? `<div class="sec">Passt zu ${esc(mixName(sel))}</div><div class="mgrid">${l.map(o => `<button class="mt" data-mx="${esc(o.it.id)}"><div class="gi">${posterSlot(o.it, 'gimg')}${liked(o.it.id) ? `<i class="gs s-later">${ICON.like}</i>` : ''}</div><b>${esc(o.it.t)}</b><small>${esc(o.it.y || '')} · ${esc(why(o))}</small></button>`).join('')}</div>` : '<p class="muted">Dazu gibt es gerade nichts Neues für dich. Nimm noch einen anderen Film dazu oder lockere den Filter.</p>'
+      : mixRes === 'x' ? '<p class="muted">TMDB antwortet gerade nicht. Versuch es gleich nochmal.</p>' : `<div class="sec">Suche, was dazu passt …</div><div class="mgrid">${'<div class="mt"><div class="gi skel"></div></div>'.repeat(9)}</div>`);
+  fillPosters(box);
+}
+$('#results').addEventListener('click', e => {
+  if (e.target.closest('[data-mixedit]')){ e.stopPropagation(); $('#fbtn').click(); return }
+  const m = e.target.closest('[data-mx]'); if (m){ e.stopPropagation(); openDetail(item(m.dataset.mx), m.querySelector('.gi')) }
+}, true);
 /* Zuletzt gesucht: Suchwörter {q} und aus der Suche geöffnete Titel {it}, neueste zuerst, nur auf diesem Gerät */
 let QH = store.get('fs_qh', []).filter(x => x && (x.q || x.it?.id));
 const qKey = x => x.it ? 'i:' + x.it.id : 'q:' + norm(x.q);
@@ -2884,16 +3002,15 @@ function qSave(x){ QH = [x, ...QH.filter(h => qKey(h) !== qKey(x))].slice(0, 20)
 function renderSearchHome(){
   searchMode();
   const box = $('#results');
+  if (mixOn) return mixDraw();
   if (!sOpen){ box.innerHTML = ''; return }
-  QH.forEach(h => { if (h.it && !item(h.it.id)) POOL.set(h.it.id, {...h.it}) });
-  box.innerHTML = QH.length ? `<div class="sec qhead"><span>Zuletzt gesucht</span><button data-qall>Alle löschen</button></div>` + QH.map((h, n) => `<div class="qrow">${h.it ? resRow(item(h.it.id))
-    : `<button class="qw" data-q="${esc(h.q)}"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></i><span>${esc(h.q)}</span></button>`}<button class="qdel" data-qdel="${n}" aria-label="Entfernen"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg></button></div>`).join('')
-    : '<p class="muted qnone">Hier siehst du, was du zuletzt gesucht hast.</p>';
+  const l = QH.slice(0, 5); l.forEach(h => { if (h.it && !item(h.it.id)) POOL.set(h.it.id, {...h.it}) });
+  box.innerHTML = l.length ? `<div class="sec qhead"><span>Zuletzt gesucht</span><button data-qall>Löschen</button></div><div class="qch">${l.map(h => h.it ? `<button data-qit="${esc(h.it.id)}">${esc(h.it.t)}</button>` : `<button data-q="${esc(h.q)}">${esc(h.q)}</button>`).join('')}</div>` : '';
   fillPosters(box);
 }
 $('#results').addEventListener('click', e => {
-  const d = e.target.closest('[data-qdel],[data-qall]'); if (!d) return; e.stopPropagation();
-  if (d.dataset.qdel !== undefined) QH.splice(+d.dataset.qdel, 1); else QH = [];
+  const i = e.target.closest('[data-qit]'); if (i){ e.stopPropagation(); $('#q').blur(); return openDetail(item(i.dataset.qit), null, true) }
+  if (!e.target.closest('[data-qall]')) return; e.stopPropagation(); QH = [];
   store.set('fs_qh', QH); renderSearchHome();
 }, true);
 $('#results').addEventListener('click', e => {
@@ -3314,6 +3431,7 @@ async function openDetail(it, from, pop){
 /* Watchlist im Fenster geändert → Seite dahinter anpassen (Suche: nur die eine Zeile, nicht neu suchen) */
 function likeChanged(it){
   if (cur !== 'suche') return refreshView();
+  if (mixOn && !$('#q').value.trim()) return mixDraw();
   $$('#results .res').filter(r => r.dataset.id === it.id).forEach(r => { r.outerHTML = resRow(it) });
   fillPosters($('#results'));
 }
@@ -4503,6 +4621,7 @@ function route(){
     re.animate([{transform:'translateX(100%)'}, {transform:'none'}], {duration:340, easing:'cubic-bezier(.2,.85,.25,1)'}).onfinish = () => u.classList.remove('under');
   }
   $$('.view').forEach(x => x.classList.toggle('on', x.id === 'v-'+v));
+  dekoRun();
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === navOf(v)));
   placePill();
   if (v === 'entdecken'){ cleanDeck(); fillDeck() }
