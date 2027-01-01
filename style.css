@@ -405,10 +405,16 @@ img{-webkit-user-drag:none;user-select:none}
 .dri span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .dri .gs{position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:#000a;font-style:normal;font-size:12px}
 .dri .gs svg{width:13px;height:13px}.dri .gs.s-loved{color:var(--loved)}.dri .gs.s-seen{color:var(--seen)}.dri .gs.s-later{color:var(--later)}
-.dfacts{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border-radius:16px;overflow:hidden}
-.dfacts div{background:var(--card);padding:12px 14px;display:flex;flex-direction:column;gap:3px;min-width:0}
-.dfacts small{font-size:11.5px;color:var(--mut)}
-.dfacts b{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.sbx{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.sbx a{display:flex;align-items:center;gap:10px;min-width:0;height:60px;padding:0 12px 0 10px;border-radius:14px;background:var(--card);color:var(--ink);text-decoration:none}
+.sbx a:last-child:nth-child(odd){grid-column:1/-1}
+.sbx a:active{opacity:.75}
+.sbx a.mine{box-shadow:inset 0 0 0 1.5px var(--seen)}
+.sbx img{flex:none;width:38px;height:38px;border-radius:10px}
+.sbx span{min-width:0}
+.sbx b,.sbx small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sbx b{font-size:14px;font-weight:600;line-height:1.25}
+.sbx small{margin-top:1px;font-size:12px;color:var(--mut)}
 .det .jw{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:22px;height:50px;border-radius:14px;background:var(--card);color:var(--ink);text-decoration:none;font-size:15px;font-weight:600}
 .det .jw svg{width:18px;height:18px;fill:currentColor}
 .det .prov{justify-content:flex-start}
@@ -499,9 +505,6 @@ input.fin:focus{border-color:#ffffff40}
 .dcast i{background-size:cover;background-position:center 20%}
 .dcast small{display:block;color:var(--mut);font-size:10.5px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Anbieter */
-.provs{display:flex;flex-direction:column;gap:12px}
-.pg small{display:block;font-size:12px;color:var(--mut);margin-bottom:6px}
-.pg>div{display:flex;flex-wrap:wrap;gap:8px}
 .pl{display:flex;align-items:center;gap:7px;height:38px;padding:0 12px 0 4px;border-radius:12px;background:var(--card);font-size:13px;font-weight:500}
 .pl img{width:30px;height:30px;border-radius:8px}
 .pl em{font-style:normal}

@@ -2,7 +2,7 @@
    Eigene Dateien: erst Netz (damit Updates sofort da sind), sonst aus dem Speicher.
    Poster (Wikipedia, TMDB): einmal geladen, kommen sie danach sofort aus dem Speicher (auch am Handy mit schlechtem Netz).
    Alle anderen fremden Server (Wikipedia-Texte, Supabase …) werden nicht angefasst. */
-const CACHE = 'filmswipe-v28', IMG = 'filmswipe-img-v1', IMG_MAX = 900;
+const CACHE = 'filmswipe-v29', IMG = 'filmswipe-img-v1', IMG_MAX = 900;
 const SHELL = ['./', './index.html', './style.css', './app.js', './splash.js', './catalog.js', './config.js', './data/pool.js', './manifest.webmanifest', './icons/icon-192.png', ...[1, 2, 3, 4, 5].map(n => `./icons/pop-${n}.webp`), './icons/gold.webp'];
 // nur Server, die Bilder mit CORS ausliefern (JustWatch-Cover hält der Browser ohnehin 1 Jahr im Cache)
 const IMG_HOSTS = /^(image\.tmdb\.org|upload\.wikimedia\.org)$/;

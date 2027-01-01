@@ -466,6 +466,13 @@ function softBg(card, u){
   im.src = k; return true;
 }
 const setBg = (img, u, force) => { const card = img.closest('.cardx,.fyc'), bg = card?.querySelector('.bg'); if (card?.classList.contains('fyc') && softBg(card, u)) return; if (bg && (force || !bg.style.backgroundImage)) bg.style.backgroundImage = `url("${u}")` };
+/* Anderes oder schärferes Plakat für eine Kachel: nie vor den Augen tauschen, es hat oft einen anderen Ausschnitt und das Poster scheint dann kurz zu wachsen oder zu schrumpfen.
+   Ist die Kachel gerade zu sehen, wird erst getauscht, wenn sie aus dem Bild gescrollt ist */
+const swapQ = new WeakMap(), swapIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting || !e.target.isConnected) return; const u = swapQ.get(e.target); swapIO.unobserve(e.target); swapQ.delete(e.target); if (u && e.target.src !== u) e.target.src = u }), {rootMargin:'40px'}) : null;
+function swapTile(img, u){
+  if (!img.complete || !img.naturalWidth){ img.src = u; return }        // noch gar nichts zu sehen
+  if (swapIO){ swapQ.set(img, u); swapIO.observe(img) }
+}
 /* Elemente mit data-pid (Lade-Schimmer) bekommen ihr Cover nachgeladen, Bilder mit data-up werden schärfer */
 function fillPosters(root){
   if (wxIO) root.querySelectorAll('.gi[data-id],.res[data-id]').forEach(x => wxIO.observe(x));
@@ -487,7 +494,7 @@ function fillPosters(root){
       if (!isHQ(raw)) return;
       const u = smallImg(raw, img.closest('.dhimg') ? 'xl' : img.classList.contains('poster'));
       const pre = new Image(); pre.referrerPolicy = 'no-referrer';
-      pre.onload = () => { if (img.isConnected){ img.src = u; setBg(img, u, true) } };
+      pre.onload = () => { if (!img.isConnected) return; if (!img.closest('.fyc,.cardx,.dhimg')) return swapTile(img, u); img.src = u; setBg(img, u, true) };
       pre.src = u;
     });
   });
@@ -668,11 +675,10 @@ async function details(it){
   }
   return out;
 }
-/* Deutscher Kinostart (TMDB, Art 2 und 3 = Kino): der letzte, der schon war, sonst der nächste */
-function kinoStart(j){
-  const l = (j.release_dates?.results || []).find(x => x.iso_3166_1 === 'DE')?.release_dates || [], now = new Date().toISOString().slice(0, 10);
-  const ds = l.filter(x => x.type === 2 || x.type === 3).map(x => x.release_date.slice(0, 10)).sort();
-  return ds.filter(x => x <= now).pop() || ds[0] || null;
+/* Kinodaten aus TMDB für Deutschland: s = alle Kinostarts (Art 2 und 3, auch Wiederaufführungen), h = ab wann es ihn für zu Hause gibt (digital, Disc, TV) */
+function kinoDaten(j){
+  const l = (j.release_dates?.results || []).find(x => x.iso_3166_1 === 'DE')?.release_dates || [], day = t => l.filter(x => t.includes(x.type)).map(x => x.release_date.slice(0, 10)).sort();
+  const s = [...new Set(day([2, 3]))]; return {s, h:day([4, 5, 6]).find(d => d > (s[0] || '')) || null};
 }
 /* TMDB nimmt oft eine kleine Vorlage (500–1300 px) und rechnet sie hoch → matschig. Dann das beliebteste deutsche Plakat, das wirklich groß ist;
    gibt es keins, das aus der Originalsprache (lang) oder auf Englisch, zur Not das größte, das da ist */
@@ -749,7 +755,7 @@ function plotOf(it){
 async function detailsBase(it){
   if (!S.key) return wdEnrich(it);
   const key = 'd:'+it.id;
-  if (TM[key] && TM[key].v === 11 && Date.now() - TM[key].at < 864e5) return TM[key];
+  if (TM[key] && TM[key].v === 12 && Date.now() - TM[key].at < 864e5) return TM[key];
   const id = await tmdbId(it); if (!id) return wdEnrich(it);
   const j = await tmdb(`/${it.k==='tv'?'tv':'movie'}/${id}`, {append_to_response:'credits,watch/providers,images' + (it.k === 'tv' ? ',external_ids,episode_groups' : ',external_ids,release_dates'), include_image_language:'de,en,null'});
   const pr = j['watch/providers']?.results?.DE || {};
@@ -764,7 +770,7 @@ async function detailsBase(it){
     pp = sharpPoster(pp, [...(j.images?.posters || []), ...l], j.original_language);
   }catch{}
   const today = new Date().toISOString().slice(0, 10);
-  const d = {v:11, alt:altPoster(j.images?.posters, [pp, j.poster_path]), at:Date.now(), kd:kinoStart(j), imdb:j.imdb_id || j.external_ids?.imdb_id || null,
+  const d = {v:12, alt:altPoster(j.images?.posters, [pp, j.poster_path]), at:Date.now(), kn:it.k === 'tv' ? null : kinoDaten(j), imdb:j.imdb_id || j.external_ids?.imdb_id || null,
     seas:it.k === 'tv' ? await seasonsOf(j, today) : [],
     castFull:(j.credits?.cast||[]).slice(0,40).map(c => ({n:c.name, r:c.character, img:c.profile_path ? IMG+'w185'+c.profile_path : null})),
     provs, link: pr.link || null,
@@ -843,14 +849,13 @@ document.addEventListener('click', e => {
 });
 /* Keine Anbieter-Daten (z. B. am Handy ohne TMDB-Schlüssel) → wenigstens direkt bei JustWatch nachsehen */
 const provFallback = it => `<a class="pl jwgo" href="${esc(jwSearch(it))}" target="_blank" rel="noopener"><em>Wo läuft „${esc(it.t)}“? Bei JustWatch ansehen</em><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a>`;
-const provHTML = (d, it) => {
-  if (d?.provs){
-    if (!d.provs.length) return '<p class="pnone">Gerade bei keinem Streaming-Dienst in Deutschland.</p>';
-    const grp = {abo:'Im Abo', gratis:'Gratis', leihen:'Leihen', kaufen:'Kaufen'};
-    return `<div class="provs">${Object.keys(grp).map(t => { const l = d.provs.filter(p => p.t === t); return l.length ? `<div class="pg"><small>${grp[t]}</small><div>${l.slice(0,8).map(p => `<a ${provA(p, it)} class="pl ${S.profile.subs.includes(provId(p.n))?'mine':''}" title="${esc(p.n)} öffnen">${p.logo ? `<img src="${esc(p.logo)}" alt="" loading="lazy">` : ''}<em>${esc(p.n)}</em><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a>`).join('')}</div></div>` : '' }).join('')}<p class="jwc">Streaming-Daten: JustWatch · Tippen öffnet den Anbieter</p></div>`;
-  }
-  return !d?.prov?.length ? '' : `<div class="prov">${d.prov.slice(0,6).map(n => `<span class="${S.profile.subs.includes(provId(n))?'mine':''}">${esc(n)}</span>`).join('')}</div>`;
-};
+/* Im Film: höchstens vier Kästen. Zuerst die eigenen Abos, dann andere Abos und Gratis, erst danach Leihen und Kaufen; jeder Dienst nur einmal mit seinem besten Angebot */
+function provHTML(d, it){
+  if (!d?.provs) return '';
+  const ord = {abo:0, gratis:0, leihen:1, kaufen:2}, mine = p => p.t === 'abo' && S.profile.subs.includes(provId(p.n)), name = n => n.replace(/ (Amazon Channel|Apple TV Channel|Standard with Ads|with Ads|Kids)$/i, '').replace(/^(Amazon) Video$|^(Apple TV) Store$/, '$1$2'), seen = new Set();
+  const l = [...d.provs].sort((a, b) => mine(b) - mine(a) || ord[a.t] - ord[b.t]).filter(p => { const k = provId(p.n) || name(p.n); if (seen.has(k)) return false; seen.add(k); return true }).slice(0, 4);
+  return l.length ? `<div class="sbx">${l.map(p => `<a ${provA(p, it)} class="${mine(p) ? 'mine' : ''}" title="${esc(p.n)} öffnen">${p.logo ? `<img src="${esc(p.logo)}" alt="">` : ''}<span><b>${esc(name(p.n))}</b><small>${mine(p) ? 'In deinem Abo' : PTYPE[p.t]}</small></span></a>`).join('')}</div>` : '<p class="pnone">Gerade bei keinem Streaming-Dienst in Deutschland.</p>';
+}
 /* Für dich: eine Reihe antippbarer Anbieter (Abo zuerst, sonst Leihen/Kaufen) */
 const provRow = (d, it) => {
   const P = d?.provs; if (!P) return it ? `<div class="prow2"><a href="${esc(jwSearch(it))}" target="_blank" rel="noopener" class="jwgo"><span>Wo läuft's?</span></a></div>` : '';
@@ -867,20 +872,27 @@ const provRow = (d, it) => {
 /* Läuft gerade im Kino (JustWatch nennt die Kinos mit Tickets): kleine Eintrittskarte. Gibt es den Titel sonst nirgends, wird sein Name dafür größer (noProv) */
 const TICKET = '<svg viewBox="0 0 24 24"><path d="M4 6h16a1 1 0 0 1 1 1v3a2 2 0 0 0 0 4v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a2 2 0 0 0 0-4V7a1 1 0 0 1 1-1z"/><path d="M14.5 7v2M14.5 11v2M14.5 15v2"/></svg>';
 const noProv = d => !!d?.provs && !d.provs.some(p => p.logo);
-/* JustWatch lässt die Live-Adresse nicht rein, dann zählt der deutsche Kinostart. Nur was gerade läuft: bis 12 Wochen, solange es noch nirgends zu haben ist;
-   gibt es ihn schon zum Leihen oder Kaufen, die ersten 6 Wochen; im Abo = raus aus dem Kino */
-function kinoWort(d){
-  if (d?.kino?.length) return d.soon ? '' : 'Jetzt im Kino';
-  if (!d?.kd) return '';
-  const days = (Date.now() - new Date(d.kd + 'T00:00')) / 864e5, abo = d.provs?.some(p => p.t === 'abo' || p.t === 'gratis');
-  return days >= 0 && !abo && days <= (noProv(d) ? 84 : 42) ? 'Jetzt im Kino' : '';
+/* Läuft der Film gerade im Kino? Wird bei jedem Anzeigen neu nach dem heutigen Datum entschieden, das Schild kommt und geht also von selbst:
+   vor dem Start „Ab 15. Januar im Kino“, ab dem Start „Jetzt im Kino“, danach weg, sobald es ihn für zu Hause gibt (digital, Abo, Leihen, Kaufen), spätestens nach 10 Wochen.
+   Nennt JustWatch die Kinos, zählt das nur innerhalb dieser Zeit: Einzelne Sondervorstellungen alter Filme (Alles steht Kopf 2 bei einer Kette) sind kein Kinostart. Kommt ein alter Film offiziell nochmal: zwei Wochen „Wieder im Kino“ */
+const KT = {run:70, home:14, again:14, soon:120};
+function kinoStand(d, now = Date.now()){
+  const k = d?.kn; if (!k?.s?.length) return null;
+  const at = x => new Date(x + 'T00:00').getTime(), age = x => (now - at(x)) / 864e5, past = k.s.filter(x => age(x) >= 0), next = k.s.find(x => age(x) < 0);
+  if (!past.length) return age(next) > -KT.soon ? {w:`Ab ${new Date(at(next)).toLocaleDateString('de-DE', {day:'numeric', month:'long'})} im Kino`, on:false} : null;
+  const first = past[0], last = past.at(-1), days = age(last), new1 = at(last) - at(first) < 90 * 864e5;      // new1 = noch der erste Lauf (Vorpremieren zählen dazu)
+  if (!new1) return days <= KT.again ? {w:'Wieder im Kino', on:true} : null;
+  const d1 = age(first), home = (k.h && age(k.h) >= 0) || d.provs?.some(p => p.t === 'abo' || p.t === 'gratis') || (d1 > KT.home && d.provs?.some(p => p.t === 'leihen' || p.t === 'kaufen'));
+  if (home || d1 > KT.run || (d.kino && !d.kino.length && d1 > KT.home)) return null;                          // JustWatch kennt kein Kino mehr → raus
+  return {w:'Jetzt im Kino', on:true};
 }
+const kinoWort = d => kinoStand(d)?.w || '', kinoOn = d => !!kinoStand(d)?.on;
 const kinoChip = d => { const w = kinoWort(d); return w ? `<a class="kino" data-prov title="Kino">${TICKET}${w}</a>` : '' };
-const kinoList = (d, it) => !kinoWort(d) ? [] : d.kino?.length ? d.kino : [{n:'Kinos & Zeiten suchen', url:'https://www.google.com/search?q=' + encodeURIComponent(it.t + ' Kino')}];
+const kinoList = (d, it) => !kinoOn(d) ? [] : d.kino?.length ? d.kino : [{n:'Kinos & Zeiten suchen', url:'https://www.google.com/search?q=' + encodeURIComponent(it.t + ' Kino')}];
 /* noprov = keine leere Zeile unter dem Titel. imkino = läuft gerade im Kino, nur dann ist der Titel größer */
 function fitTitle(card, d){
   const t = card?.querySelector('.ttl'); if (!t) return;
-  const big = !!kinoWort(d); card.classList.toggle('noprov', noProv(d) && !big); card.classList.toggle('imkino', big); t.style.fontSize = '';
+  const big = kinoOn(d); card.classList.toggle('noprov', noProv(d) && !kinoWort(d)); card.classList.toggle('imkino', big); t.style.fontSize = '';
   fitMeta(card);
   if (!big || !t.clientWidth) return;
   const base = parseFloat(getComputedStyle(t).fontSize);
@@ -896,7 +908,7 @@ function fitMeta(card){
   while (g.length && over()) g.pop().hidden = true;
   if (m.querySelector('.fyr')) while (h.length && over()) h.shift().hidden = true;      // bewertet: Popcorns, Jahr und IMDb gehen vor
 }
-const cachedDet = it => { const j = JWMEM.get(it.id) || TM['jw:' + it.id]; return j && !j.none ? j : (TM['d:' + it.id] || null) };
+const cachedDet = it => { const j = JWMEM.get(it.id) || TM['jw:' + it.id], d = TM['d:' + it.id]; return j && !j.none ? {...j, kn:d?.kn} : d || null };
 function provLogos(d, it){
   if (!d) return '';
   const P = d.provs;
@@ -1197,7 +1209,7 @@ function primeIt(it){
     if (d.plot && (CAT.has(it.id) ? !it.p : (d.pv || 0) > (it.pv || 0))){ it.p = d.plot; it.pv = d.pv }
   }
   const t = TM['d:' + it.id];
-  if (t){ if (!it.a?.length && t.castFull?.length) it.a = t.castFull.slice(0, 3).map(c => c.n); if (t.plot && !it.p) it.p = t.plot; if (t.v === 6 && t.poster && it.poster?.includes('image.tmdb.org')) it.poster = t.poster }      // schon mal ein schärferes Plakat gefunden
+  if (t){ if (!it.a?.length && t.castFull?.length) it.a = t.castFull.slice(0, 3).map(c => c.n); if (t.plot && !it.p) it.p = t.plot; if (t.poster && it.poster?.includes('image.tmdb.org')) it.poster = t.poster }      // schon mal ein schärferes Plakat gefunden
   return it;
 }
 async function wdEnrich(it){
@@ -3271,7 +3283,6 @@ async function openDetail(it, from, pop){
     const wait = loading && !d;
     const castL = d?.castFull?.length ? d.castFull : (it.a || []).map(n => ({n}));
     const castN = Math.max(castL.length, d?.castN || 0);
-    const facts = [['Jahr', it.y], ['Typ', typeName(it)], it.f ? ['Reihe', frName(it) + (it.n ? ' · Teil ' + it.n : '')] : null, it.o && it.o !== it.t ? ['Original', it.o] : null].filter(x => x && x[1]);
     return `<button class="dx" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <div class="dhero" data-drag>
         <div class="dhbg"></div><div class="dhimg">${heroSlot(it)}</div><div class="dgs"></div><div class="dots"></div>
@@ -3289,8 +3300,6 @@ async function openDetail(it, from, pop){
         ${inRecent && S.r[it.id]?.w > 0 ? `<button class="dunrec" data-unrec><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/></svg>Aus „Zuletzt“ entfernen</button>` : ''}
         ${it.k === 'tv' && d?.seas?.length ? `<h4 class="snh">Staffeln${d.seas.length > 1 ? ` <small>${d.seas.length}</small>` : ''}<button class="sne${snEd ? ' on' : ''}" data-sne${hasSn(it.id) ? '' : ' hidden'}>${sneHTML(snEd)}</button></h4><div class="sns${snEd ? ' edit' : ''}">${(snAll || d.seas.length <= 6 ? d.seas : d.seas.slice(0, 5)).map(s => snRow(it, s)).join('')}${snAll || d.seas.length <= 6 ? '' : `<button class="snm" data-snall>Alle ${d.seas.length} Staffeln zeigen</button>`}</div>` : ''}
         ${ms.length ? `<h4>Aus der Reihe</h4><div class="drow">${ms.map(m => `<button class="dri" data-open="${esc(m.id)}">${posterSlot(m,'th')}<span>${esc(m.t)}</span>${st(m.id) ? `<em class="gs s-${st(m.id)}">${RB(st(m.id))}</em>` : ''}</button>`).join('')}</div>` : ''}
-        <h4>Infos</h4>
-        <div class="dfacts">${facts.map(([k,v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('')}</div>
         ${kinoWort(d) ? `<h4>${kinoWort(d)}</h4><div class="kinos">${kinoList(d, it).map(k => `<a href="${esc(k.url || jwSearch(it))}" target="_blank" rel="noopener">${TICKET}${esc(k.n)}</a>`).join('')}</div>` : ''}
         ${d && !(kinoWort(d) && noProv(d)) ? `<h4>Streaming</h4>${provHTML(d, it) || provFallback(it)}` : ''}
       </div>`;
@@ -3608,9 +3617,9 @@ function wxRun(){
       if (S.key) await detailsBase(it).catch(() => {});
       const raw = posterKnown(it); if (!isHQ(raw)) return;
       await new Promise(f => { const i = new Image(); i.referrerPolicy = 'no-referrer'; i.onload = i.onerror = f; i.src = smallImg(heroRaw(it), 'xl') });
-      // die Daten nennen ein anderes Plakat → Kachel gleich mit umstellen, sonst wechselt es beim Öffnen
+      // die Daten nennen ein anderes Plakat → Kachel umstellen, sobald sie gerade keiner sieht (swapTile)
       const s = smallImg(raw, false), l = $$('#list .gi').filter(x => x.dataset.id === it.id).map(x => x.querySelector('img')).filter(x => x && x.src !== s);
-      if (l.length){ const i = new Image(); i.referrerPolicy = 'no-referrer'; i.src = s; await i.decode().then(() => l.forEach(x => x.src = s), () => {}) }
+      if (l.length){ const i = new Image(); i.referrerPolicy = 'no-referrer'; i.src = s; await i.decode().then(() => l.forEach(x => swapTile(x, s)), () => {}) }
     })().catch(() => {}).finally(() => { wxN--; wxRun() });
   }
 }
@@ -4833,6 +4842,14 @@ $('#nav').addEventListener('click', e => {
     if (e.key === 'ArrowUp' || e.key === 'PageUp'){ e.preventDefault(); fyGo(-1) }
   });
 }
+/* Kino, Streaming und Trends ändern sich. Die App liegt auf dem Handy oft tagelang offen: Kommt man an einem neuen Tag oder nach 6 Stunden zurück, wird alles neu geprüft */
+let seenAt = Date.now();
+document.addEventListener('visibilitychange', () => {
+  const now = Date.now(); if (document.hidden){ seenAt = now; return }
+  if (now - seenAt < 6 * 36e5 && new Date(now).toDateString() === new Date(seenAt).toDateString()) return; seenAt = now;
+  JWMEM.clear(); MIXMEM.clear(); wxDone.clear(); loadTrending(); loadFresh(); loadHype();
+  if (!detIt && cur === 'fuerdich') $$('#fy .fyc').forEach(el => { const it = item(el.dataset.id); if (it) details(it).then(d => { if (el.isConnected){ setLogos(el.querySelector('.plogos'), d, it); fitTitle(el, d) } }).catch(() => {}) });
+});
 window.addEventListener('hashchange', route);
 /* ---------- Rüberziehen ----------
    Filme | Serien | Suche | Profil (Zuletzt | Richtig gut | Watchlist) liegen nebeneinander. Die Seite hängt am Finger, man sieht beide gleichzeitig.
